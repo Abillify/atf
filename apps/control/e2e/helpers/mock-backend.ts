@@ -497,6 +497,122 @@ export async function mockBackend(page: Page, opts: MockOptions = {}): Promise<v
       },
     })
   );
+  // Read-only knowledge view (ADR 0037): one tenant, one collection, two jobs.
+  await page.route("**/monitoring/knowledge/**", (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace(/^.*\/monitoring\/knowledge\//, "");
+    const tenantId = "tenant-a";
+    const job = (jobId: string, reference: string, status: string) => ({
+      jobId,
+      reference,
+      status,
+      pageCount: 12,
+      warnings: [],
+      progress: { pages: { done: status === "completed" ? 12 : 4, total: 12, failed: 0 } },
+      createdAt: NOW,
+      updatedAt: NOW,
+      collection: "handbook",
+    });
+    const jobs = [
+      job("3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b", "handbook.pdf", "processing"),
+      job("9b1c2d3e-0000-4000-8000-000000000002", "faq.pdf", "completed"),
+    ];
+    if (path === "collections") {
+      return route.fulfill({
+        json: {
+          tenantId,
+          collections: [
+            {
+              collection: "handbook",
+              table: "vs_handbook",
+              ftsLanguage: "english",
+              sparseEnabled: false,
+              sparseVocabSize: null,
+              quantization: "none",
+              vectorSize: 1024,
+              embeddingModel: "embed-model",
+              embeddingModelRevision: null,
+              indexBuildVersion: null,
+              indexAlgorithm: "hnsw",
+              indexParameters: null,
+              created: NOW,
+              updatedAt: NOW,
+              totalDocs: 1,
+              totalChunks: 24,
+              allowedUsers: [],
+              allowedGroups: [],
+            },
+          ],
+        },
+      });
+    }
+    if (path === "documents") {
+      return route.fulfill({
+        json: {
+          tenantId,
+          documents: [
+            { reference: "handbook.pdf", title: "Handbook", link: null, source: null, chunks: 24, size: 48_000, modified: NOW },
+          ],
+          total: 1,
+          folders: [],
+          files: 1,
+        },
+      });
+    }
+    if (path === "summaries") {
+      return route.fulfill({
+        json: {
+          tenantId,
+          summaries: [
+            { reference: "handbook.pdf", title: "Handbook", link: null, summary: "How the team works.", isSummary: true, modified: NOW },
+          ],
+          total: 1,
+        },
+      });
+    }
+    if (path === "stats") {
+      return route.fulfill({
+        json: {
+          tenantId,
+          stats: {
+            limit: 50,
+            offset: 0,
+            ingest_stats: [
+              { tenant_id: tenantId, collection: "handbook", operation: "insert", reference: "handbook.pdf", timestamp: NOW, duration_ms: 420, chunks_processed: 24 },
+            ],
+            search_stats: [],
+          },
+        },
+      });
+    }
+    if (path === "jobs") {
+      return route.fulfill({
+        json: {
+          tenantId,
+          jobs,
+          total: jobs.length,
+          limit: 50,
+          offset: 0,
+          summary: {
+            total: 2,
+            byStatus: { processing: 1, completed: 1 },
+            pausedByReason: {},
+            active: 1,
+            waiting: 0,
+            tokensUsed: 1200,
+            costUsd: 0.02,
+            activePages: null,
+            oldestWaitingAt: null,
+            generatedAt: NOW,
+          },
+        },
+      });
+    }
+    const found = jobs.find((j) => path === `jobs/${j.jobId}`);
+    return found
+      ? route.fulfill({ json: { tenantId, job: found } })
+      : route.fulfill({ status: 404, json: { error: { message: "job not found", type: "not_found_error" } } });
+  });
   await page.route("**/monitoring/usage**", (route) =>
     route.fulfill({
       json: {

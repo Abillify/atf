@@ -4,8 +4,9 @@ Date: 2026-11-11
 
 ## Status
 
-Accepted (2026-11-12). Option (a), a read-only Runtime proxy, is the decision. Not yet
-implemented; the implementation plan is part of this record.
+Accepted (2026-11-12). Option (a), a read-only Runtime proxy, is the decision. Implemented:
+the backend (Search, Extract, Runtime) as described in the implementation notes below, and the
+Control page `/knowledge` (step 3 of the implementation plan).
 
 ## Context
 
@@ -90,8 +91,11 @@ envelope field `purpose` exists already. The receiving service:
 - applies its normal tenant and ACL scoping from the token, so an operator sees exactly one
   tenant's corpus — never all tenants, as a deployment-wide `API_TOKEN` would.
 
-A read always targets exactly one tenant. A platform operator who may see several tenants picks
-one explicitly; the Runtime checks that permission and mints the token for that tenant. Search's
+A read always targets exactly one tenant. An identity with a verified tenant claim reads that
+tenant only. An identity without one (a shared operator token, an OIDC token without a tenant
+claim) is a platform operator: it picks the tenant explicitly, `knowledge:read` is the
+permission the Runtime checks, and the Runtime mints the token for that tenant. Deployments
+that must keep operators to one tenant issue tenant claims to them. Search's
 tenant-less `operatorScope()` stays reachable only from trusted server-side code, as its own
 contract requires — never from a request, a proxied one included.
 
@@ -123,6 +127,57 @@ browser-to-Search path could never be.
 3. Control: page `(dashboard)/knowledge/`, nav entry, both i18n catalogues, BFF allowlist
    prefixes, e2e with the mock backend, accessibility sweep.
 4. Docs: `docs/CAPABILITIES.md` (Operator interface) states the read-only boundary.
+
+## Implementation notes
+
+- **Opt-in in Search and Extract.** Both services accept an `operator-read` token only with
+  `OPERATOR_READ_ENABLED=true` (default `false`), which requires `TRANSACTION_JWKS_URI` (the
+  Runtime's `/.well-known/atf-transaction-jwks.json`); startup fails otherwise. Only ES256 and
+  EdDSA verify. Search accepts the token as the Bearer credential on `GET /collections`,
+  `/collection-stats`, `/documents`, `/folders`, `/summaries` and `/admin/stats`; Extract on
+  `GET /v2/jobs`, `/v2/jobs/summary` and `/v2/jobs/{id}`. Every other route of either service,
+  and Search's MCP transaction-token path, refuses it (`403 OPERATOR_READ_NOT_ALLOWED`,
+  `TRANSACTION_PURPOSE_DENIED`). The shared verifier is `verifyOperatorReadToken` in
+  `@atf/security-kit`, including the mTLS (`cnf.x5t#S256`) and DPoP (`cnf.jkt`) sender
+  constraints.
+- **Tenant from the token.** The verified `tenantId` becomes the request principal's tenant;
+  Extract runs the read under that tenant's database scope (RLS). With
+  `TENANT_ISOLATION_ENABLED=false` both services use `DEFAULT_TENANT_ID`, as for every other
+  credential. `GET /collections` answers an operator-read principal with the ACL-filtered list;
+  every other caller keeps the global-admin listing. The collection registry is tenant-neutral
+  (ADR 0061) while the counts are tenant-scoped, so `GET /monitoring/knowledge/collections`
+  lists only collections with at least one document of the tenant.
+- **Runtime variables.** `KNOWLEDGE_SEARCH_URL`, `KNOWLEDGE_EXTRACT_URL`,
+  `KNOWLEDGE_SEARCH_AUDIENCE` (default `vectorsearch`) and `KNOWLEDGE_EXTRACT_AUDIENCE`
+  (default `extract`); transaction signing (`TRANSACTION_SIGNING_KEY`) is required. A missing
+  URL or signing key makes the affected routes answer 503 naming the variable.
+- **Issuer and audience alignment.** The token's `iss` is the Runtime's
+  `AGENT_TRANSACTION_ISSUER` (default `aiperator`). Search's `TRANSACTION_ISSUER` defaults to
+  `vectorsearch-client` and must be set to that value; Extract's `TRANSACTION_ISSUER` defaults
+  to `aiperator`. Each service's `TRANSACTION_AUDIENCE` must equal the Runtime's
+  `KNOWLEDGE_*_AUDIENCE` for it.
+- **Permission and tenant rule.** `knowledge:read` is granted to the built-in roles `operator`
+  and `admin`, not `viewer`. An identity with a verified tenant claim always reads its own
+  tenant (a differing `tenant_id` is 403); an identity without one (shared operator token, OIDC
+  token without a tenant claim, open mode) must pass `tenant_id` (400 otherwise) and may name
+  any tenant, so `knowledge:read` without a tenant claim reaches every tenant's metadata.
+- **Verifier settings.** Search and Extract verify operator-read tokens with
+  `TRANSACTION_MAX_TTL_SECONDS` (Search default 900, Extract default 300),
+  `TRANSACTION_CLOCK_TOLERANCE_SECONDS` (default 30) and `TRANSACTION_REQUIRE_BINDING`
+  (default `false`). Each service's maximum lifetime must be at least the Runtime's
+  `AGENT_TRANSACTION_TTL_SECONDS` (default 60).
+- **Egress.** The Runtime reads both services through its egress guard, so their hosts must be
+  in `EGRESS_ALLOW_PRIVATE_HOSTS` when they resolve to private addresses (and in
+  `EGRESS_ALLOWED_HOSTS` when that allowlist is set). A count failure in Search's collection
+  list (`countsUnavailable`) is a 502, not an empty list.
+- **Control.** The knowledge page and its navigation entry require the `operator` role; a
+  viewer sees neither the entry nor the page.
+- **Deployment manifest.** `knowledgeView.enabled` in `atf.yaml` (default `false`) renders the
+  Runtime, Search and Extract variables above with matching issuer and audiences
+  ([DEPLOYMENT-MANIFEST.md](../DEPLOYMENT-MANIFEST.md)); `atf init` writes it disabled.
+- **Audit.** A successful read is recorded durably (`knowledge.read`, actor, role, Runtime path,
+  tenant, upstream paths, result count) before the response; when that fails the route answers
+  `503 AUDIT_UNAVAILABLE`. Denied and failed reads are recorded best-effort.
 
 ## Consequences
 

@@ -856,6 +856,31 @@ export interface Config {
    */
   tlsAllowedSpiffeIds: string[] | null; // TLS_ALLOWED_SPIFFE_IDS
   apiOidcIssuers: ApiOidcIssuerConfig[]; // API_OIDC_ISSUERS (JSON array)
+  /**
+   * OPERATOR_READ_ENABLED (ADR 0037): accept a Runtime transaction token with
+   * `purpose: "operator-read"` as the Bearer credential on GET /v2/jobs,
+   * GET /v2/jobs/summary and GET /v2/jobs/{id}. Requires TRANSACTION_JWKS_URI.
+   */
+  operatorReadEnabled: boolean; // OPERATOR_READ_ENABLED (default: false)
+  /** TRANSACTION_JWKS_URI — the Runtime's public transaction keys (`/.well-known/atf-transaction-jwks.json`). */
+  transactionJwksUri: string | null; // TRANSACTION_JWKS_URI
+  /** TRANSACTION_ISSUER — expected `iss` of operator-read tokens (the Runtime's AGENT_TRANSACTION_ISSUER). */
+  transactionIssuer: string; // TRANSACTION_ISSUER (default: aiperator)
+  /** TRANSACTION_AUDIENCE — expected `aud` of operator-read tokens (the Runtime's KNOWLEDGE_EXTRACT_AUDIENCE). */
+  transactionAudience: string; // TRANSACTION_AUDIENCE (default: extract)
+  /** TRANSACTION_CLOCK_TOLERANCE_SECONDS — clock skew accepted on `iat`/`exp` of operator-read tokens. */
+  transactionClockToleranceSeconds: number; // TRANSACTION_CLOCK_TOLERANCE_SECONDS (default: 30)
+  /**
+   * TRANSACTION_MAX_TTL_SECONDS — longest accepted lifetime (`exp - iat`) of an
+   * operator-read token. Must be at least the Runtime's AGENT_TRANSACTION_TTL_SECONDS.
+   */
+  transactionMaxTtlSeconds: number; // TRANSACTION_MAX_TTL_SECONDS (default: 300)
+  /**
+   * TRANSACTION_REQUIRE_BINDING (ADR 0070 (c)): when true, an operator-read
+   * token must carry a sender constraint (mTLS `cnf.x5t#S256` or DPoP
+   * `cnf.jkt`); a plain bearer token is refused with a binding mismatch.
+   */
+  transactionRequireBinding: boolean; // TRANSACTION_REQUIRE_BINDING (default: false)
   authzEnabled: boolean; // AUTHZ_ENABLED (default: true)
   tenantIsolationEnabled: boolean; // TENANT_ISOLATION_ENABLED (default: true)
   /**
@@ -1595,6 +1620,26 @@ export function loadConfig(): Config {
   const queueMaxDepth = parseIntEnv("QUEUE_MAX_DEPTH", 32, { min: 1 });
   const rateLimit = parseNonNegIntEnv("RATE_LIMIT", 120);
   const rateLimitRedisUrl = optionalString("RATE_LIMIT_REDIS_URL");
+  const operatorReadEnabled = parseBoolEnv("OPERATOR_READ_ENABLED", false);
+  const transactionJwksUri = optionalString("TRANSACTION_JWKS_URI");
+  if (transactionJwksUri !== null) {
+    try {
+      const parsed = new URL(transactionJwksUri);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("not http(s)");
+    } catch {
+      throw new Error("TRANSACTION_JWKS_URI must be an http(s) URL");
+    }
+  }
+  if (operatorReadEnabled && transactionJwksUri === null) {
+    throw new Error(
+      "OPERATOR_READ_ENABLED=true requires TRANSACTION_JWKS_URI (the Runtime's public transaction keys)",
+    );
+  }
+  const transactionIssuer = optionalString("TRANSACTION_ISSUER") ?? "aiperator";
+  const transactionAudience = optionalString("TRANSACTION_AUDIENCE") ?? "extract";
+  const transactionClockToleranceSeconds = parseNonNegIntEnv("TRANSACTION_CLOCK_TOLERANCE_SECONDS", 30);
+  const transactionMaxTtlSeconds = parseIntEnv("TRANSACTION_MAX_TTL_SECONDS", 300, { min: 1 });
+  const transactionRequireBinding = parseBoolEnv("TRANSACTION_REQUIRE_BINDING", false);
   const replicas = parseIntEnv("REPLICAS", 1, { min: 1 });
   const callbackMaxRetries = parseNonNegIntEnv("CALLBACK_MAX_RETRIES", 3);
   const callbackTimeoutMs = parseIntEnv("CALLBACK_TIMEOUT_MS", 30_000, {
@@ -1833,6 +1878,13 @@ export function loadConfig(): Config {
     tls,
     tlsAllowedSpiffeIds,
     apiOidcIssuers,
+    operatorReadEnabled,
+    transactionJwksUri,
+    transactionIssuer,
+    transactionAudience,
+    transactionClockToleranceSeconds,
+    transactionMaxTtlSeconds,
+    transactionRequireBinding,
     authzEnabled,
     tenantIsolationEnabled,
     tenantRlsEnabled,

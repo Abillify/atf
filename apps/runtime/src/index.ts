@@ -1394,6 +1394,7 @@ if (import.meta.main) {
     inputGuardrail,
     replayStore,
     executionAdmission,
+    ...(database !== undefined ? { database } : {}),
   });
 
   // Pending approvals piling up are reported to the alert sinks (no-op without sinks).

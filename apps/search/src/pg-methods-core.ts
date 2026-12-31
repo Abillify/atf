@@ -23,6 +23,7 @@ import {
 } from "./pg-helpers.js";
 import type { CircuitBreakerStatus, DocumentPoint, PostgresResponse, SearchFilter } from "./pg-types.js";
 
+import { compoundPartsForQuery } from "./compound-split.js";
 import type { PgFactoryCtx } from "./pg-factory-ctx.js";
 import { operatorPoolFor } from "./tenant-rls.js";
 
@@ -53,10 +54,38 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
     lang: string,
     ftsParam: number,
     headerParam: number | null,
-  ): string =>
-    headerParam === null
-      ? `to_tsvector('${lang}', $${ftsParam})`
-      : `setweight(to_tsvector('${lang}', $${headerParam}), 'D') || to_tsvector('${lang}', $${ftsParam})`;
+    compoundParam: number | null = null,
+  ): string => {
+    const base =
+      headerParam === null
+        ? `to_tsvector('${lang}', $${ftsParam})`
+        : `setweight(to_tsvector('${lang}', $${headerParam}), 'D') || to_tsvector('${lang}', $${ftsParam})`;
+    // FTS_COMPOUND_SPLIT=index: the parts of long compounds are added as
+    // lexemes as they are (array_to_tsvector does not stem again), so a query
+    // for `arbeitsplatz` matches an indexed `Revisionsarbeitsplatz`.
+    return compoundParam === null
+      ? base
+      : `${base} || array_to_tsvector($${compoundParam}::text[])`;
+  };
+  /**
+   * Push the compound parts of the point's FTS text (FTS_COMPOUND_SPLIT=index)
+   * and return the parameter index, or null when the mode is off, the
+   * collection lexicon is not cached yet (the build then starts in the
+   * background) or nothing splits. Must be pushed before the tenant id.
+   */
+  const pushFtsCompoundParts = (
+    params: unknown[],
+    point: DocumentPoint,
+    table: string,
+  ): number | null => {
+    if (!ctx.ftsCompoundIndex) return null;
+    const lexicon = ctx.ftsLexiconCache.get(table);
+    if (lexicon === undefined) return null;
+    const parts = compoundPartsForQuery(buildFtsText(point), lexicon);
+    if (parts.length === 0) return null;
+    params.push(parts);
+    return params.length;
+  };
 
   const {
     pool,
@@ -216,6 +245,8 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
         quantization?: "none" | "binary";
         embeddingModel?: string;
         embeddingModelRevision?: string;
+        allowedUsers?: string[];
+        allowedGroups?: string[];
       },
     ): Promise<PostgresResponse<void>> {
       let table: string;
@@ -280,6 +311,14 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
         vectorSize,
         embeddingModel: options?.embeddingModel ?? null,
         embeddingModelRevision: options?.embeddingModelRevision ?? null,
+        // Only the first creation may initialize the collection ACL. Existing
+        // collections keep their independently managed permissions.
+        ...(options?.allowedUsers !== undefined || options?.allowedGroups !== undefined
+          ? {
+              allowedUsers: options.allowedUsers ?? [],
+              allowedGroups: options.allowedGroups ?? [],
+            }
+          : {}),
       };
 
       const p = (async (): Promise<PostgresResponse<void>> => {
@@ -394,6 +433,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
           params.push(buildFtsText(point));
           const ftsParam = params.length; // e.g. $14, $15, $16 depending on extras
           const headerParam = pushFtsContextHeader(params, point);
+          const compoundParam = pushFtsCompoundParts(params, point, table);
           params.push(tenantId);
           const tenantParam = params.length;
 
@@ -404,7 +444,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
             `INSERT INTO "${table}"
                (reference, base_ref, is_latest, content, vector, ts_search, metadata, chunk,
                 prefix, source, link, title, tags, allowed_users, allowed_groups, valid_from, modified${sql.sparseCol}${sql.binaryCol}, tenant_id)
-             VALUES ($1, $2, TRUE, $3, $4::${vecType}, ${tsSearchSql(lang, ftsParam, headerParam)}, $5, $6,
+             VALUES ($1, $2, TRUE, $3, $4::${vecType}, ${tsSearchSql(lang, ftsParam, headerParam, compoundParam)}, $5, $6,
                      $7, $8, $9, $10, $11, $12, $13, $14::timestamptz, NOW()${sparseValSql}${binaryValSql}, $${tenantParam})
              ON CONFLICT (tenant_id, reference) DO UPDATE SET
                content        = EXCLUDED.content,
@@ -490,6 +530,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
           params.push(buildFtsText(point));
           const ftsParam = params.length;
           const headerParam = pushFtsContextHeader(params, point);
+          const compoundParam = pushFtsCompoundParts(params, point, table);
           params.push(tenantId);
           const tenantParam = params.length;
 
@@ -497,7 +538,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
             `INSERT INTO "${table}"
                (reference, base_ref, is_latest, content, vector, ts_search, metadata, chunk,
                 prefix, source, link, title, tags, allowed_users, allowed_groups, valid_from${sql.sparseCol}${sql.binaryCol}, tenant_id)
-             VALUES ($1, $2, TRUE, $3, $4::${vecType}, ${tsSearchSql(lang, ftsParam, headerParam)}, $5, $6,
+             VALUES ($1, $2, TRUE, $3, $4::${vecType}, ${tsSearchSql(lang, ftsParam, headerParam, compoundParam)}, $5, $6,
                      $7, $8, $9, $10, $11, $12, $13, $14::timestamptz${sparseValSql}${binaryValSql}, $${tenantParam})
              ON CONFLICT (tenant_id, reference) DO UPDATE SET
                content        = EXCLUDED.content,
@@ -747,6 +788,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
               params.push(buildFtsText(point));
               const ftsIdx = params.length; // 1-based absolute index
               const headerIdx = pushFtsContextHeader(params, point);
+              const compoundIdx = pushFtsCompoundParts(params, point, table);
               params.push(batchTenantId);
               const tenantIdx = params.length;
               const n = base + 1;
@@ -754,7 +796,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
               const binaryPh = sql.binaryVal(
                 extraBase + (meta.sparseEnabled ? 1 : 0),
               );
-              return `($${n}, $${n + 1}, TRUE, $${n + 2}, $${n + 3}::${vecType}, ${tsSearchSql(lang, ftsIdx, headerIdx)}, $${n + 4}, $${n + 5}, $${n + 6}, $${n + 7}, $${n + 8}, $${n + 9}, $${n + 10}, $${n + 11}, $${n + 12}, $${n + 13}::timestamptz, NOW()${sparsePh}${binaryPh}, $${tenantIdx})`;
+              return `($${n}, $${n + 1}, TRUE, $${n + 2}, $${n + 3}::${vecType}, ${tsSearchSql(lang, ftsIdx, headerIdx, compoundIdx)}, $${n + 4}, $${n + 5}, $${n + 6}, $${n + 7}, $${n + 8}, $${n + 9}, $${n + 10}, $${n + 11}, $${n + 12}, $${n + 13}::timestamptz, NOW()${sparsePh}${binaryPh}, $${tenantIdx})`;
             });
 
             const result = await client.query<{
@@ -909,6 +951,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
               params.push(buildFtsText(point));
               const ftsIdx = params.length; // 1-based absolute index
               const headerIdx = pushFtsContextHeader(params, point);
+              const compoundIdx = pushFtsCompoundParts(params, point, table);
               params.push(batchTenantId);
               const tenantIdx = params.length;
               const n = base + 1;
@@ -916,7 +959,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
               const binaryPh = sql.binaryVal(
                 extraBase + (meta.sparseEnabled ? 1 : 0),
               );
-              return `($${n}, $${n + 1}, TRUE, $${n + 2}, $${n + 3}::${vecType}, ${tsSearchSql(lang, ftsIdx, headerIdx)}, $${n + 4}, $${n + 5}, $${n + 6}, $${n + 7}, $${n + 8}, $${n + 9}, $${n + 10}, $${n + 11}, $${n + 12}, $${n + 13}::timestamptz${sparsePh}${binaryPh}, $${tenantIdx})`;
+              return `($${n}, $${n + 1}, TRUE, $${n + 2}, $${n + 3}::${vecType}, ${tsSearchSql(lang, ftsIdx, headerIdx, compoundIdx)}, $${n + 4}, $${n + 5}, $${n + 6}, $${n + 7}, $${n + 8}, $${n + 9}, $${n + 10}, $${n + 11}, $${n + 12}, $${n + 13}::timestamptz${sparsePh}${binaryPh}, $${tenantIdx})`;
             });
 
             const result = await client.query<{ id: string }>(

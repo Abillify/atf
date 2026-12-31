@@ -1159,6 +1159,7 @@ const sections: Section[] = [
         (v) =>
           v.name !== "CONTROL_CSP_MODE" &&
           v.name !== "CONTROL_SESSION_MODE" &&
+          v.name !== "ATF_PROFILE" &&
           v.name !== "CONTROL_SESSION_SECRET" &&
           v.name !== "CONTROL_BACKEND_URL" &&
           v.name !== "CONTROL_TELEMETRY_URL",
@@ -1173,13 +1174,21 @@ const sections: Section[] = [
           "Read by `src/proxy.ts` per request. `enforce` (default since 0.15) emits `Content-Security-Policy` with a per-request script nonce; `report-only` emits `Content-Security-Policy-Report-Only`; `legacy` emits no CSP header. An invalid value fails every request",
       },
       {
+        name: "ATF_PROFILE",
+        type: "enum",
+        required: false,
+        allowed: ["development", "staging", "production", "test"],
+        description:
+          "Operational profile shared with the other services. In Control it only selects the default of `CONTROL_SESSION_MODE` (`bff` in `production`); an unknown value fails every request",
+      },
+      {
         name: "CONTROL_SESSION_MODE",
         type: "enum",
         required: false,
         default: "token",
         allowed: ["token", "bff"],
         description:
-          "`token` (default): the browser holds the Access-Token (sessionStorage). `bff`: the Next.js server holds the token server-side only and the browser receives an encrypted `HttpOnly` `SameSite=Strict` session cookie; API calls are routed through the same-origin BFF proxy `app/api/backend/[...path]`. An invalid value fails every request (fail closed)",
+          "`token` (default outside the production profile): the browser holds the Access-Token (sessionStorage); in production it is an explicit opt-in. `bff` (default with `ATF_PROFILE=production` since 0.48, needs `CONTROL_SESSION_SECRET`): the Next.js server holds the token server-side only and the browser receives an encrypted `HttpOnly` `SameSite=Strict` session cookie; API calls are routed through the same-origin BFF proxy `app/api/backend/[...path]`. An invalid value fails every request (fail closed)",
       },
       {
         name: "CONTROL_SESSION_SECRET",

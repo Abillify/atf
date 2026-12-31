@@ -65,12 +65,39 @@ const TOKEN_START = /:(?:param|ctx)\./y; // sticky, used for lookahead at a posi
 const TOKEN_BODY = /:((?:param|ctx)\.[A-Za-z0-9_.\-]+)/y;
 
 /**
+ * Knex treats every `?` (and `??`) in a raw SQL string as a binding placeholder
+ * and `\\?` as a literal question mark. Text copied verbatim from the template
+ * (comments, string literals, quoted identifiers, dollar-quoted bodies, and
+ * operators such as the PostgreSQL JSONB `?`, `?|`, `?&`) is escaped so only
+ * the placeholders this compiler emits are bound. A question mark the template
+ * already escapes (an odd number of backslashes before it) stays as written:
+ * another backslash would turn `\\?` into a placeholder again, because Knex's
+ * PostgreSQL dialect counts the backslashes.
+ */
+function escapeQuestionMarks(text: string): string {
+  return text.replace(/(\\*)\?/g, (match, backslashes: string) =>
+    backslashes.length % 2 === 1 ? match : `${backslashes}\\?`,
+  );
+}
+/** `$tag$` opener at `i` (tag may be empty), or undefined. */
+function dollarQuoteTag(template: string, i: number): string | undefined {
+  const m = /\$([A-Za-z_][A-Za-z0-9_]*)?\$/y;
+  m.lastIndex = i;
+  const hit = m.exec(template);
+  if (hit === null) return undefined;
+  // `$1`-style positional parameters are not dollar quotes.
+  return hit[0];
+}
+/**
  * Replace `:param.*` / `:ctx.*` tokens with `?` placeholders and collect the
- * resolved values, preserving order. The scanner skips SQL line comments
- * (`-- ...`), block comments (`/* ... *​/`) and single-quoted string literals,
- * so bind tokens that merely appear in comments or string constants are left
- * untouched. The result is safe to hand to knex.raw().
- * 
+ * resolved values, preserving order. The scanner copies SQL line comments
+ * (`-- ...`), block comments (`/* ... *\/`), single-quoted literals (with `''`
+ * escaping), `E'...'` literals (with backslash escapes), double-quoted
+ * identifiers (with `""` escaping) and dollar-quoted bodies (`$$...$$`,
+ * `$tag$...$tag$`) verbatim, so bind tokens inside them are left untouched.
+ * Every `?` that is not an emitted placeholder is escaped for Knex. The result
+ * is safe to hand to knex.raw().
+ *
  * When the same token appears multiple times, each occurrence gets its own
  * binding with the same value (standard SQL bind behavior).
  */
@@ -83,37 +110,35 @@ export function compileQuery(
   let out = "";
   let i = 0;
   const n = template.length;
-
+  const copy = (stop: number): void => {
+    out += escapeQuestionMarks(template.slice(i, stop));
+    i = stop;
+  };
   while (i < n) {
     const ch = template[i]!;
     const next = template[i + 1];
-
     // Line comment: -- ... to end of line
     if (ch === "-" && next === "-") {
       const end = template.indexOf("\n", i);
-      const stop = end === -1 ? n : end;
-      // Strip `?` from comments: Knex counts every `?` in the raw SQL string as
-      // a binding placeholder, including those inside comments.
-      out += template.slice(i, stop).replace(/\?/g, "");
-      i = stop;
+      copy(end === -1 ? n : end);
       continue;
     }
-
     // Block comment: /* ... */
     if (ch === "/" && next === "*") {
       const end = template.indexOf("*/", i + 2);
-      const stop = end === -1 ? n : end + 2;
-      // Strip `?` from comments: same reason as above.
-      out += template.slice(i, stop).replace(/\?/g, "");
-      i = stop;
+      copy(end === -1 ? n : end + 2);
       continue;
     }
-
-    // Single-quoted string literal (handles '' escaping).
-    if (ch === "'") {
-      let j = i + 1;
+    // E'...' literal: backslash escapes plus '' escaping.
+    if ((ch === "E" || ch === "e") && next === "'" && !/[A-Za-z0-9_]/.test(template[i - 1] ?? "")) {
+      let j = i + 2;
       while (j < n) {
-        if (template[j] === "'") {
+        const c = template[j];
+        if (c === "\\") {
+          j += 2;
+          continue;
+        }
+        if (c === "'") {
           if (template[j + 1] === "'") {
             j += 2;
             continue;
@@ -123,11 +148,42 @@ export function compileQuery(
         }
         j++;
       }
-      out += template.slice(i, j);
-      i = j;
+      copy(Math.min(j, n));
       continue;
     }
-
+    // Single-quoted literal ('' escaping) or double-quoted identifier ("" escaping).
+    if (ch === "'" || ch === '"') {
+      let j = i + 1;
+      while (j < n) {
+        if (template[j] === ch) {
+          if (template[j + 1] === ch) {
+            j += 2;
+            continue;
+          }
+          j++;
+          break;
+        }
+        j++;
+      }
+      copy(j);
+      continue;
+    }
+    // Dollar-quoted body: $$...$$ or $tag$...$tag$
+    if (ch === "$") {
+      const tag = dollarQuoteTag(template, i);
+      if (tag !== undefined) {
+        const close = template.indexOf(tag, i + tag.length);
+        copy(close === -1 ? n : close + tag.length);
+        continue;
+      }
+    }
+    // A run of backslashes stays with the question mark it may escape.
+    if (ch === "\\") {
+      let j = i + 1;
+      while (template[j] === "\\") j++;
+      copy(template[j] === "?" ? j + 1 : j);
+      continue;
+    }
     // Bind token: :param.<path> or :ctx.<path>
     if (ch === ":") {
       TOKEN_START.lastIndex = i;
@@ -147,10 +203,8 @@ export function compileQuery(
         }
       }
     }
-
-    out += ch;
+    out += ch === "?" ? "\\?" : ch;
     i++;
   }
-
   return { sql: out, bindings };
 }

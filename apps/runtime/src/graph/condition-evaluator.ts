@@ -244,6 +244,21 @@ function tokenize(input: string): Token[] {
 // Parser + evaluator (recursive descent)
 // ---------------------------------------------------------------------------
 
+/**
+ * Own-property read: prototype members (`constructor`, `__proto__`, ...) are
+ * never reachable from a condition.
+ */
+function readOwnKey(value: unknown, key: string): unknown {
+  if (value === null || typeof value !== "object") return null;
+  return Object.hasOwn(value, key)
+    ? (value as Record<string, unknown>)[key]
+    : null;
+}
+
+/** `node.<a-b>` / `turn[n].<a-b>`: a hyphenated id written as a dot segment. */
+const HYPHENATED_NODE_REF =
+  /\b(node|turn\[\d+\])\.([A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)+)(?=\.|\s|$|\)|=|!|<|>)/;
+
 /** Synthetic EOF returned if a caller ever advances past the real EOF token. */
 const PARSER_EOF: Token = { type: "eof", value: "" };
 
@@ -441,7 +456,7 @@ class Parser {
     let value: unknown = this.ctx;
     // First segment
     const first = this.expect("ident").value;
-    value = (value as Record<string, unknown>)[first];
+    value = readOwnKey(value, first);
 
     // Dot-path continuation + array-index + method calls
     while (true) {
@@ -491,10 +506,14 @@ class Parser {
           continue;
         }
 
-        // Property access (including .length)
+        // Property access (including .length). A missing intermediate keeps
+        // the path null but the remaining segments are still consumed, so a
+        // deep path such as `node.<id>.classification.<field>` parses (and
+        // validates against an empty context) instead of failing on the next
+        // `.` token.
         if (value === null || value === undefined) {
           value = null;
-          break;
+          continue;
         }
         if (key === "length") {
           if (typeof value === "string" || Array.isArray(value)) {
@@ -506,9 +525,9 @@ class Parser {
         }
         if (typeof value !== "object") {
           value = null;
-          break;
+          continue;
         }
-        value = (value as Record<string, unknown>)[key];
+        value = readOwnKey(value, key);
         continue;
       }
 
@@ -516,16 +535,24 @@ class Parser {
       if (this.peek().type === "lbracket") {
         this.next(); // consume '['
         const idxTok = this.peek();
-        let idx: number;
-        if (idxTok.type === "number") {
+        if (idxTok.type === "string") {
+          // String key: `node['fds-classify']` reaches ids that are not
+          // identifiers (hyphens). Same semantics as a dot segment.
           this.next();
-          idx = Number(idxTok.value);
-        } else {
-          // Non-numeric index — not supported
           this.expect("rbracket");
-          value = null;
-          break;
+          value =
+            value !== null && typeof value === "object" && !Array.isArray(value)
+              ? readOwnKey(value, idxTok.value)
+              : null;
+          continue;
         }
+        if (idxTok.type !== "number") {
+          throw new Error(
+            `Expected number or string index but got ${idxTok.type} "${idxTok.value}"`,
+          );
+        }
+        this.next();
+        const idx = Number(idxTok.value);
         this.expect("rbracket");
         if (Array.isArray(value)) {
           value = idx < value.length ? value[idx] : null;
@@ -582,6 +609,15 @@ export function evaluateConditionExpression(
 export function validateConditionExpression(
   expression: string,
 ): { valid: true } | { valid: false; error: string } {
+  // `node.refine-client.…` is grammatical (a subtraction) but never what the
+  // author meant; point at the string-index form instead of evaluating it.
+  const hyphenated = HYPHENATED_NODE_REF.exec(expression);
+  if (hyphenated !== null) {
+    return {
+      valid: false,
+      error: `Hyphenated node id "${hyphenated[2]}" in a dot path reads as a subtraction; write ${hyphenated[1]}['${hyphenated[2]}'] instead`,
+    };
+  }
   try {
     const tokens = tokenize(expression);
     // Parse against an empty context — identifiers resolve to null, which is

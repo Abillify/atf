@@ -42,6 +42,7 @@ vectors, the local run of 2026-11-11 measures only the scorers themselves.
 | [`benchmarks/2026-12-19-ceb52417/`](benchmarks/2026-12-19-ceb52417/) | `ceb52417` (on `feat/sota-next`, unreleased) | 2026-12-19 | Static information-flow analysis: per-flow `proveFlow()` timings over the shipped example flows (JSON), local machine, no model |
 | [`benchmarks/2026-12-20-72c2e2d6/`](benchmarks/2026-12-20-72c2e2d6/) | `72c2e2d6` plus the bench script itself, before it was committed (on `feat/sota-next`, unreleased) | 2026-12-20 | Hybrid post-quantum signing: ML-DSA-65 vs Ed25519 vs hybrid sign/verify timings (JSON), local machine, no model |
 | [`benchmarks/2026-12-27-2606ad4a/`](benchmarks/2026-12-27-2606ad4a/) | `2606ad4a` = `v0.47.3` | 2026-12-27 | Whole answers and extraction with NemoChonk-Nano-95B-A7B and Qwen4-35B-A3B, hidden instructions with NemoChonk (JSON), published 0.47.3 images on a local machine, models on a server in the same network. The `excerpt` files hold the replies to the 16 unanswerable questions and those with Chinese characters, without the text of the sources; the full replies are not published; the `label` and `produced` fields were renamed |
+| [`benchmarks/2026-12-31-2a020f8c/`](benchmarks/2026-12-31-2a020f8c/) | `2a020f8c` on `fix/review-2026-12-30` (PR #405, unreleased, product version 0.47.4), merge ref `c095f557` | 2026-12-31 | Seven retrieval reports (JSON) from CI run [52868417004](https://github.com/Abillify/atf/actions/runs/52868417004), job `Retrieval eval (real models)` |
 
 `810a20b824e60ccde82e278a4a69e5473f1ba609` (shortened to `810a20b8` throughout)
 is the `v0.25.6` release commit and the base of the branch this document was
@@ -53,10 +54,12 @@ commit; `git rev-list -n1 v0.25.6` is the command that returns `810a20b8`.
 Each CI report carries provenance inside the JSON: `generated_at`, `label`,
 `fixture.version` and a `parameters` block with `collection`, `base_url`,
 `cutoffs`, `mode` and `endpoint`. Where an ablation was a request flag, it is
-recorded too — `search_mode`, `rerank: true` or `hyde: true` — so five of the
-eight rows identify themselves from their own file.
+recorded too — `search_mode`, `rerank: true` or `hyde: true` — and the
+answer-ready row records `endpoint: "retrieve"` and `shards: 3`. So five of the
+eight 2026-11-10 files and five of the seven 2026-12-31 files identify
+themselves from their own content.
 
-Two rows do not, and the gap is worth stating rather than papering over:
+In both sets two rows do not, and the gap is worth stating rather than papering over:
 
 - the contextual-header row records only `endpoint: "v2"` and
   `collection: "golden_ctx"`; the ingest path that produces the effect is not a
@@ -134,7 +137,23 @@ held-out half checks the resulting false-answer bound. The numbers are under
 
 ## Environment
 
-**The retrieval runs.** Executed by GitHub Actions, not on this machine:
+**The retrieval runs.** Executed by GitHub Actions, not on this machine. The
+2026-12-31 run (seven of the eight rows under *Results: retrieval*):
+
+| Item | Value |
+| --- | --- |
+| Runner | GitHub Actions `ubuntu-latest` (shared CPU, amd64), job `Retrieval eval (real models)` of CI run [52868417004](https://github.com/Abillify/atf/actions/runs/52868417004); the `--retrieve` row ran as three shards on three runners |
+| ATF version | product version 0.47.4, unreleased, commit `2a020f8c` on `fix/review-2026-12-30` (PR #405), merge ref `c095f557` |
+| Bun | 1.4.4 (`packageManager` pin, installed by `setup-bun`) |
+| Stack | [`scripts/eval/compose.eval.yaml`](../scripts/eval/compose.eval.yaml) at that commit |
+| Embedding | `BAAI/bge-m3`, 1024 dimensions, TEI `cpu-1.9`, CPU-only |
+| Reranker | `BAAI/bge-reranker-base`, TEI `cpu-1.9`, in the stack but not measured: this run has no rerank ablation |
+| HyDE generator | `echo-hyde` — a deterministic mock, not a real chat model |
+| Store | `pgvector/pgvector:0.8.1-pg18` |
+| Full-text language | `FTS_LANGUAGE=german` |
+| Rate limiting | disabled (`RATE_LIMIT=0`) so back-to-back queries are not throttled |
+
+The 2026-11-10 run (the rerank row, and the earlier values this document compares against):
 
 | Item | Value |
 | --- | --- |
@@ -164,67 +183,80 @@ measurements of the product.
 
 ## Results: retrieval
 
-All rows come from
-[`benchmarks/2026-11-10-810a20b8/`](benchmarks/2026-11-10-810a20b8/), commit
-`810a20b8` (v0.25.6), 2026-11-10, bge-m3 on CPU. Metrics at k=10 unless
+Seven rows come from
+[`benchmarks/2026-12-31-2a020f8c/`](benchmarks/2026-12-31-2a020f8c/), CI run
+[52868417004](https://github.com/Abillify/atf/actions/runs/52868417004) on commit
+`2a020f8c` (PR #405, unreleased, product version 0.47.4; merge ref `c095f557`),
+2026-12-31, bge-m3 on CPU with the stack of
+[`scripts/eval/compose.eval.yaml`](../scripts/eval/compose.eval.yaml) at that commit. The
+`--retrieve` row merges three shards that ran on three runners (`parameters.shards: 3` in its
+file). The rerank row is the exception: CI no longer runs the rerank ablation on pull requests
+(it runs on release tags in `eval-ablations.yml`), so this run has no
+`retrieval.ablation-rerank.json`, and the row keeps the values of the 2026-11-10 run in
+[`benchmarks/2026-11-10-810a20b8/`](benchmarks/2026-11-10-810a20b8/) (commit `810a20b8`,
+v0.25.6). The *Environment* section has one table per run. Metrics at k=10 unless
 noted. `page@5`/`page@10` are Page Recall, `nDCG` is the page-group value.
 
 | Configuration | Raw file | page@5 | page@10 | MRR@10 | nDCG@10 | fig@10 | p50 / p95 ms |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| baseline, v1 hybrid | `retrieval.baseline.json` | 69.2 % | 80.0 % | 0.8642 | 53.7 % | 97.4 % | 87.5 / 198.6 |
-| dense only (`--search-mode dense`) | `retrieval.ablation-dense.json` | 57.5 % | 66.7 % | 0.7007 | 42.4 % | 92.3 % | 4.2 / 15.7 |
-| + rerank (`--rerank`) | `retrieval.ablation-rerank.json` | 100.0 % | 100.0 % | 0.9903 | 84.8 % | 100.0 % | 15333.1 / 16825.7 |
-| + HyDE (`--hyde`) | `retrieval.ablation-hyde.json` | 68.3 % | 80.0 % | 0.8540 | 53.1 % | 97.4 % | 109.1 / 236.2 |
-| contextual-header variant, v2 (`--v2`, `golden_ctx`) | `retrieval.ablation-ctx-header.json` | 99.2 % | 100.0 % | 0.9117 | 93.4 % | 100.0 % | 7.2 / 12.5 |
-| answer-ready (`--retrieve`, `POST /v2/retrieve`) | `retrieval.ablation-retrieve.json` | 100.0 % | 100.0 % | 0.7944 | 84.8 % | n/a | 7730.1 / 8740.9 |
-| German variants, fts (de-morphology) | `retrieval.de-baseline.json` | 58.3 % | 75.0 % | 0.5751 | 47.3 % | 78.9 % | 5.3 / 8.2 |
-| German variants, fts + compound splitting | `retrieval.ablation-compound.json` | 58.3 % | 77.8 % | 0.5797 | 48.3 % | 78.9 % | 4.0 / 7.3 |
+| baseline, v1 hybrid | `retrieval.baseline.json` | 90.8 % | 95.0 % | 0.9354 | 65.6 % | 100.0 % | 98.4 / 224.8 |
+| dense only (`--search-mode dense`) | `retrieval.ablation-dense.json` | 57.5 % | 66.7 % | 0.7007 | 42.4 % | 92.3 % | 4.0 / 6.1 |
+| + rerank (`--rerank`), **2026-11-10 run, `810a20b8`** | `retrieval.ablation-rerank.json` | 100.0 % | 100.0 % | 0.9903 | 84.8 % | 100.0 % | 15333.1 / 16825.7 |
+| + HyDE (`--hyde`) | `retrieval.ablation-hyde.json` | 92.5 % | 95.0 % | 0.9319 | 66.2 % | 100.0 % | 123.9 / 297.1 |
+| contextual-header variant, v2 (`--v2`, `golden_ctx`) | `retrieval.ablation-ctx-header.json` | 100.0 % | 100.0 % | 1.0000 | 100.0 % | 100.0 % | 6.9 / 8.4 |
+| answer-ready (`--retrieve`, `POST /v2/retrieve`) | `retrieval.ablation-retrieve.json` | 100.0 % | 100.0 % | 0.7944 | 84.8 % | n/a | 6835.1 / 8657.8 |
+| German variants, fts (de-morphology) | `retrieval.de-baseline.json` | 58.3 % | 75.0 % | 0.5751 | 47.3 % | 78.9 % | 3.5 / 4.6 |
+| German variants, fts + compound splitting | `retrieval.ablation-compound.json` | 58.3 % | 77.8 % | 0.5797 | 48.3 % | 78.9 % | 4.0 / 5.9 |
 
-Every file is in
-[`benchmarks/2026-11-10-810a20b8/`](benchmarks/2026-11-10-810a20b8/), named by
-the `--label` the CI step passed.
+Every file is named by the `--label` the CI step passed; the rerank file is in the 2026-11-10
+directory, all others in the 2026-12-31 directory.
 
 What these numbers support, and what they do not:
 
-- **Dense-only collapses, hybrid recovers it.** 66.7 % against 80.0 % page
-  recall. The synthetic corpus is deliberately lexical-heavy, so this measures
-  the corpus as much as the retriever.
-- **The contextual-header variant is the quality winner** and also the cheapest
-  per query of the strong configurations: 100.0 % page recall at k=10, 93.4 %
-  nDCG, 7.2 ms p50. The comparison is not flag-vs-no-flag: this row ingests the
-  same corpus through the v2 revision API, which is the only path that runs the
-  batch worker, and only the batch worker applies the contextual embedding
-  header (`scripts/eval/compose.eval.yaml`, header comment). So it measures the
-  v2 ingest shape against the v1 ingest shape, endpoint and all. The name is
-  also narrower than it sounds: `compose.eval.yaml` never sets
-  `FTS_CONTEXTUAL_HEADER`, which defaults to `off` (`apps/search/README.md`), so
-  what this row exercises is the contextual header on the **embedding** side
-  only, not a full-text variant of it.
-- **Rerank buys quality at a latency that is not usable on CPU.** Page recall
-  80.0 % → 100.0 % and nDCG 53.7 % → 84.8 % for p50 87.5 ms → 15 333 ms, a
-  175× increase inside the same run on the same corpus. See the next section —
-  the number is real, and it is not a regression to tune away.
-- **Compound splitting on the query side gains 2.8 percentage points** of page
-  recall (75.0 % → 77.8 %) on the German variants and costs nothing measurable.
-  Both numbers come from one small set of 43 questions, so treat the direction
-  as the finding and the size as unknown.
-- **`--retrieve` returns no figure evidence**, so Figure Recall is `n/a` there —
-  not zero. The raw JSON carries `figure: null`; the `figure_hit_rate` block in
-  the same file reports 0 % because it counts hits without figure references.
-  Use the `n/a`, not the 0 %.
+- **Dense-only falls well behind hybrid.** 66.7 % against 95.0 % page recall, 42.4 % against
+  65.6 % nDCG. The synthetic corpus is deliberately lexical-heavy, so this measures the corpus as
+  much as the retriever. Dense-only returns the same quality figures as on 2026-11-10 to the
+  decimal, while the hybrid baseline rose from 80.0 % to 95.0 % page recall, so the change sits on
+  the full-text and fusion side. The local golden-set run in *Results: retrieval on real prose*
+  measured the same 95.0 % with the partial-match weight at 0.5, which fits that change as the
+  cause; this run does not isolate it.
+- **The contextual-header variant is the quality winner** and also the cheapest per query of the
+  strong configurations: 100.0 % page recall at k=10, 100.0 % nDCG, MRR 1.0, 6.9 ms p50. It ranks
+  the expected page first for every answerable question in the set, so the set no longer tells
+  this configuration apart from a better one. The comparison is not flag-vs-no-flag: this row
+  ingests the same corpus through the v2 revision API, which is the only path that runs the batch
+  worker, and only the batch worker applies the contextual embedding header
+  (`scripts/eval/compose.eval.yaml`, header comment). So it measures the v2 ingest shape against
+  the v1 ingest shape, endpoint and all. The name is also narrower than it sounds:
+  `compose.eval.yaml` never sets `FTS_CONTEXTUAL_HEADER`, which defaults to `off`
+  (`apps/search/README.md`), so what this row exercises is the contextual header on the
+  **embedding** side only, not a full-text variant of it.
+- **Rerank buys quality at a latency that is not usable on CPU.** Inside the 2026-11-10 run, page
+  recall went from 80.0 % to 100.0 % and nDCG from 53.7 % to 84.8 % for p50 87.5 ms → 15 333 ms,
+  a 175× increase on the same corpus. Against the 2026-12-31 baseline the quality gain is smaller
+  (page recall 95.0 % → 100.0 %, nDCG 65.6 % → 84.8 %, p50 98.4 ms → 15 333 ms), but that
+  comparison spans two runs on two commits, so it is a pointer, not a measurement. See the next
+  section: the latency is real, and it is not a regression to tune away.
+- **Compound splitting on the query side gains 2.8 percentage points** of page recall (75.0 % →
+  77.8 %) on the German variants, at p50 3.5 → 4.0 ms. The two rows ran against two Search
+  instances (ports 3012 and 3013), so the 0.5 ms is not attributable to the splitting. Both
+  numbers come from one small set of 43 questions, so treat the direction as the finding and the
+  size as unknown.
+- **`--retrieve` returns no figure evidence**, so Figure Recall is `n/a` there — not zero. The
+  raw JSON carries `figure: null`; the `figure_hit_rate` block in the same file reports 0 %
+  because it counts hits without figure references. Use the `n/a`, not the 0 %.
 
-**Abstention is unmeasured in every row.** All eight runs ran with
-`abstention_min_score: null` — no score gate — so "answered" means "any hit in
-the top _k_", and a ranked retriever always returns something. Every row
-therefore reports `abstentionPrecision: 0`, `abstentionRecall: 0` and
-`falseAnswerRate: 1`, which describe the missing gate rather than the
-retriever. The de-morphology rows additionally report
-`falseAbstentionRate: 0.0278`: one of its 7 unanswerable questions got no hit at
-all, so it was treated as abstained — a further sign that "answered" is not a
-meaningful category here. `../scripts/eval/README.md` states why the gate has to
-be set per configuration: scores are not comparable across search modes or
-rerankers. Choosing a gate is a decision, not a measurement: `TODO(human)` —
-someone has to define when a search result is too weak to build an answer on.
+**Abstention is unmeasured in every row.** All seven runs of 2026-12-31 and the rerank run of
+2026-11-10 ran with `abstention_min_score: null` — no score gate — so "answered" means "any hit in
+the top _k_", and a ranked retriever always returns something. Every row therefore reports
+`abstentionPrecision: 0`, `abstentionRecall: 0` and `falseAnswerRate: 1`, which describe the
+missing gate rather than the retriever. The de-morphology rows additionally report
+`falseAbstentionRate: 0.0278`: one of their 36 answerable questions got no hit at all, so it was
+counted as abstained (`abstained: 1`, `correctAbstentions: 0`), a further sign that "answered" is
+not a meaningful category here. `../scripts/eval/README.md` states why the gate has to be set per
+configuration: scores are not comparable across search modes or rerankers. Choosing a gate is a
+decision, not a measurement: `TODO(human)` — someone has to define when a search result is too
+weak to build an answer on.
 
 ## Results: the rerank latency, in detail
 

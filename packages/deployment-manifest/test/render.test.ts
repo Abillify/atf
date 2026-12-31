@@ -249,3 +249,124 @@ describe("formatHelmValues / formatCompose", () => {
     expect(atfProfileValue("production")).toBe("production");
   });
 });
+
+describe("transaction key", () => {
+  test("renders an EdDSA signing key for the Runtime and the JWKS URL for Gates", () => {
+    const manifest = parseManifest({
+      apiVersion: "atf.dev/v1alpha1",
+      profile: "production",
+      services: { runtime: { url: "https://atf.example.com" }, gate: [{ name: "crm", configDir: "/config" }] },
+      keys: { transaction: "file:/run/secrets/transaction.pem" },
+    });
+    const rendered = renderDeployment(manifest);
+    const runtime = rendered.env.find((e) => e.target === "runtime")?.vars ?? {};
+    const gate = rendered.env.find((e) => e.gateName === "crm")?.vars ?? {};
+    expect(runtime.TRANSACTION_SIGNING_KEY_FILE).toBe("/run/secrets/transaction.pem");
+    expect(runtime.AGENT_TRANSACTION_SECRET_FILE).toBeUndefined();
+    expect(gate.MCPGATE_TRANSACTION_JWKS_URI).toBe("https://atf.example.com/.well-known/atf-transaction-jwks.json");
+    expect(gate.MCPGATE_TRANSACTION_HS256_SECRET_FILE).toBeUndefined();
+  });
+});
+describe("knowledge view (ADR 0037)", () => {
+  const urls = {
+    runtime: { url: "https://atf.example.com" },
+    search: { url: "https://search.example.com" },
+    extract: { url: "https://extract.example.com" },
+  };
+  function envOf(rendered: ReturnType<typeof renderDeployment>, target: string) {
+    return rendered.env.find((e) => e.target === target)?.vars ?? {};
+  }
+  test("is disabled by default: Search and Extract refuse operator-read tokens", () => {
+    const rendered = renderDeployment(
+      parseManifest({ apiVersion: "atf.dev/v1alpha1", profile: "production", services: urls }),
+    );
+    expect(envOf(rendered, "search").OPERATOR_READ_ENABLED).toBe("false");
+    expect(envOf(rendered, "extract").OPERATOR_READ_ENABLED).toBe("false");
+    expect(envOf(rendered, "runtime").KNOWLEDGE_SEARCH_URL).toBeUndefined();
+    expect(envOf(rendered, "search").TRANSACTION_JWKS_URI).toBeUndefined();
+  });
+  test("enabled, wires the Runtime proxy and both verifiers with matching issuer and audience", () => {
+    const rendered = renderDeployment(
+      parseManifest({
+        apiVersion: "atf.dev/v1alpha1",
+        profile: "production",
+        services: urls,
+        keys: { transaction: "file:/run/secrets/transaction.pem" },
+        knowledgeView: { enabled: true },
+      }),
+    );
+    const jwks = "https://atf.example.com/.well-known/atf-transaction-jwks.json";
+    expect(envOf(rendered, "runtime")).toMatchObject({
+      KNOWLEDGE_SEARCH_URL: "https://search.example.com",
+      KNOWLEDGE_EXTRACT_URL: "https://extract.example.com",
+      KNOWLEDGE_SEARCH_AUDIENCE: "vectorsearch",
+      KNOWLEDGE_EXTRACT_AUDIENCE: "extract",
+      EGRESS_ALLOW_PRIVATE_HOSTS: "search.example.com,extract.example.com",
+    });
+    expect(envOf(rendered, "search")).toMatchObject({
+      OPERATOR_READ_ENABLED: "true",
+      TRANSACTION_JWKS_URI: jwks,
+      TRANSACTION_ISSUER: "aiperator",
+      TRANSACTION_AUDIENCE: "vectorsearch",
+    });
+    expect(envOf(rendered, "extract")).toMatchObject({
+      OPERATOR_READ_ENABLED: "true",
+      TRANSACTION_JWKS_URI: jwks,
+      TRANSACTION_ISSUER: "aiperator",
+      TRANSACTION_AUDIENCE: "extract",
+    });
+  });
+  test("follows issuer and audience overrides so the pairs keep matching", () => {
+    const rendered = renderDeployment(
+      parseManifest({
+        apiVersion: "atf.dev/v1alpha1",
+        profile: "production",
+        services: urls,
+        keys: { transaction: "file:/run/secrets/transaction.pem" },
+        knowledgeView: { enabled: true },
+        overrides: {
+          runtime: { AGENT_TRANSACTION_ISSUER: "atf-runtime-a" },
+          search: { TRANSACTION_AUDIENCE: "search-a" },
+        },
+      }),
+    );
+    expect(envOf(rendered, "runtime").KNOWLEDGE_SEARCH_AUDIENCE).toBe("search-a");
+    expect(envOf(rendered, "search").TRANSACTION_ISSUER).toBe("atf-runtime-a");
+    expect(envOf(rendered, "extract").TRANSACTION_ISSUER).toBe("atf-runtime-a");
+  });
+
+  test("passes egress overrides through verbatim and names the knowledge hosts they leave out", () => {
+    const rendered = renderDeployment(
+      parseManifest({
+        apiVersion: "atf.dev/v1alpha1",
+        profile: "production",
+        services: urls,
+        keys: { transaction: "file:/run/secrets/transaction.pem" },
+        knowledgeView: { enabled: true },
+        overrides: {
+          runtime: {
+            EGRESS_ALLOW_PRIVATE_HOSTS: "search.example.com",
+            EGRESS_ALLOWED_HOSTS: "llm.example.org,.example.com",
+          },
+        },
+      }),
+    );
+    expect(envOf(rendered, "runtime").EGRESS_ALLOW_PRIVATE_HOSTS).toBe("search.example.com");
+    const notes = rendered.report.notes.filter((n) => n.startsWith("knowledgeView:"));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("EGRESS_ALLOW_PRIVATE_HOSTS does not list extract.example.com");
+    const blocked = renderDeployment(
+      parseManifest({
+        apiVersion: "atf.dev/v1alpha1",
+        profile: "production",
+        services: urls,
+        keys: { transaction: "file:/run/secrets/transaction.pem" },
+        knowledgeView: { enabled: true },
+        overrides: { runtime: { EGRESS_ALLOWED_HOSTS: "llm.example.org" } },
+      }),
+    );
+    expect(blocked.report.notes).toContainEqual(
+      expect.stringContaining("EGRESS_ALLOWED_HOSTS does not allow search.example.com, extract.example.com"),
+    );
+  });
+});

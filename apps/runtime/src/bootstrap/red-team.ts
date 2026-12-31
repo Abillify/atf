@@ -24,6 +24,9 @@ import type {
   RedTeamEngine,
   RedTeamExecutor,
 } from "../security/red-team-engine.js";
+import { hostname } from "node:os";
+import type { Database } from "../db/database.js";
+import { claimSchedulerLease } from "../db/scheduler-lease.js";
 import { createRedTeamScheduler } from "../security/red-team-scheduler.js";
 import type { RedTeamScheduler } from "../security/red-team-scheduler.js";
 
@@ -34,6 +37,8 @@ export interface RedTeamDeps {
   inputGuardrail: InputGuardrail | undefined;
   replayStore: ReplayStore | undefined;
   executionAdmission: ExecutionAdmissionService;
+  /** Shared database: scheduled runs then happen once per interval cluster-wide. */
+  database?: Database;
 }
 
 export interface RedTeamResult {
@@ -53,6 +58,7 @@ export async function buildRedTeam(
     inputGuardrail,
     replayStore,
     executionAdmission,
+    database,
   } = deps;
 
   let redTeamEngine: RedTeamEngine | undefined;
@@ -157,6 +163,18 @@ export async function buildRedTeam(
         intervalMs: config.redTeamIntervalMs ?? 6 * 60 * 60_000,
         executor: redTeamExecutor,
         ...(inputGuardrail !== undefined ? { guardrail: inputGuardrail } : {}),
+        ...(database !== undefined
+          ? {
+              claimTick: () =>
+                claimSchedulerLease(
+                  database,
+                  "red-team-schedule",
+                  // 90 % of the interval: tolerate timer jitter between replicas.
+                  Math.floor((config.redTeamIntervalMs ?? 6 * 60 * 60_000) * 0.9),
+                  `${hostname()}:${process.pid}`,
+                ),
+            }
+          : {}),
         logger,
       });
       redTeamScheduler.start();

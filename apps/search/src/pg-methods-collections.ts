@@ -145,10 +145,12 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           allowed_groups: string[] | null;
           created: Date;
           updated_at: Date;
+          table_exists?: boolean;
         }>(
           `SELECT collection_table, fts_language, sparse_enabled, sparse_vocab_size,
                   quantization, vector_size, embedding_model, embedding_model_revision,
-                  index_build_version, index_algorithm, index_parameters, allowed_users, allowed_groups, created, updated_at
+                  index_build_version, index_algorithm, index_parameters, allowed_users, allowed_groups, created, updated_at,
+                  to_regclass(quote_ident(collection_table)) IS NOT NULL AS table_exists
            FROM vs_collection_config
            ORDER BY created DESC`,
         );
@@ -158,9 +160,12 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
         // Fetch document and chunk counts for all collections in one dynamic
         // statement. A shared SqlParams accumulator gives every UNION branch
         // globally correct placeholder indexes while buildAccessSql enforces
-        // row visibility independently in each collection table.
+        // row visibility independently in each collection table. A registry
+        // row whose table is gone counts zero without failing the counts of
+        // every other collection.
         const countParams = new SqlParams();
         const countUnions = rows
+          .filter((r) => r.table_exists !== false)
           .map((r) => {
             const accessSql = buildAccessSql(countParams, scope);
             return (
@@ -177,23 +182,29 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           { totalChunks: number; totalDocs: number }
         >();
 
-        try {
-          const countResult = await client.query<{
-            tbl: string;
-            total_chunks: string;
-            total_docs: string;
-          }>(countUnions, countParams.values);
-          for (const row of countResult.rows) {
-            countMap.set(row.tbl, {
-              totalChunks: parseInt(row.total_chunks, 10),
-              totalDocs: parseInt(row.total_docs, 10),
-            });
-          }
-        } catch {
-          // If any collection table has been dropped externally, fall back to
-          // zero counts rather than failing the entire list operation.
-          for (const r of rows) {
-            countMap.set(r.collection_table, { totalChunks: 0, totalDocs: 0 });
+        // A failed count keeps the list available with zero counts, flagged
+        // as `countsUnavailable` so a caller that filters on the counts (the
+        // Runtime's knowledge view) can report an error instead of an empty list.
+        let countsUnavailable = false;
+        if (countUnions !== "") {
+          try {
+            const countResult = await client.query<{
+              tbl: string;
+              total_chunks: string;
+              total_docs: string;
+            }>(countUnions, countParams.values);
+            for (const row of countResult.rows) {
+              countMap.set(row.tbl, {
+                totalChunks: parseInt(row.total_chunks, 10),
+                totalDocs: parseInt(row.total_docs, 10),
+              });
+            }
+          } catch (cause) {
+            countsUnavailable = true;
+            ctx.logger.warn(
+              { error: cause instanceof Error ? cause.message : String(cause) },
+              "Collection document counts failed; listing collections with zero counts",
+            );
           }
         }
 
@@ -220,6 +231,7 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           totalChunks: countMap.get(r.collection_table)?.totalChunks ?? 0,
           allowedUsers: r.allowed_users ?? [],
           allowedGroups: r.allowed_groups ?? [],
+          ...(countsUnavailable ? { countsUnavailable: true as const } : {}),
         }));
       });
     },

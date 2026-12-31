@@ -156,7 +156,7 @@ These `config` keys apply to every node type.
 | --- | --- | --- | --- |
 | `errorStrategy` | one of `fail-fast`, `continue`, `fallback` | `fail-fast` | What the engine does when this node throws. `fail-fast` aborts the run with the error. `continue` records the error and carries on with the next node (the run can still succeed). `fallback` runs `fallbackNodeId` instead; without a fallback node it behaves like `continue`. |
 | `fallbackNodeId` | node id | — | Node executed when this node fails and `errorStrategy` is `fallback`. If the fallback node also fails, the run fails with both errors. |
-| `requiresApproval` | list of tool ids | — | Tool refs or patterns (`server/tool`, `server/*`, bare name, or a `*` glob such as `erp/update_*`) that must be approved by a human before this node may call them. The call pauses, an approval request appears in Approvals / the client stream, and it is denied automatically when nobody answers in time (fail-closed). Each entry may also be an object `{ tool, approval }` naming WHO approves: `approvers: "self"` (the requester may confirm), `"other"` (one principal besides the requester) or `{ min: n }` (n distinct approvers, 2–5), with an optional `scope` an approver must hold. When several declarations match (this list, the global tool list, a tool-authorization rule, the service default `APPROVAL_REQUIRE_DIFFERENT_APPROVER`), the strictest wins and all scopes are required together (ADR 0060). Applies to `llm` agent loops and `tool` nodes; an MCP server that asks for approval of the same call itself gets the local decision relayed once (`APPROVAL_RELAY_LOCAL_DECISION`). Example: `["taiga/task_create",{"tool":"parking/settle","approval":{"approvers":{"min":2},"scope":"payments"}}]`. |
+| `requiresApproval` | list of tool ids | — | Tool refs or patterns (`server/tool`, `server/*`, bare name, or a `*` glob such as `erp/update_*`) that must be approved by a human before this node may call them. The call pauses, an approval request appears in Approvals / the client stream, and it is denied automatically when nobody answers in time (fail-closed). Each entry may also be an object `{ tool, approval }` naming WHO approves: `approvers: "self"` (the requester may confirm), `"other"` (one principal besides the requester) or `{ min: n }` (n distinct approvers, 2–5), with an optional `scope` an approver must hold. When several declarations match (this list, the global tool list, a tool-authorization rule, the service default `APPROVAL_REQUIRE_DIFFERENT_APPROVER`), the strictest wins and all scopes are required together (ADR 0060). Applies to `llm` agent loops and `tool` nodes; an MCP server that asks for approval of the same call itself gets the local decision relayed once (`APPROVAL_RELAY_LOCAL_DECISION`). Example: `["tickets/task_create",{"tool":"parking/settle","approval":{"approvers":{"min":2},"scope":"payments"}}]`. |
 | `progress` | object | — | Opt-in, server-authored lifecycle lines streamed to the client while this node runs (instead of exposing model reasoning). Any node with a `progress` object switches progress reporting on for the whole flow. |
 | `progress.start` | string | — | Shown when the node starts. Falls back to the node label / id. |
 | `progress.complete` | string | — | Shown when the node finishes successfully. |
@@ -249,7 +249,7 @@ Structured output: with `config.outputSchema` the node returns a JSON object ins
 | `toolResultBudget` | object | — | Caps on tool output fed back to the model. Derived from the model's context window by default (fixed defaults when the window is unknown); set to override. |
 | `toolResultBudget.perResultChars` | integer 1000–1000000 | — | Max characters kept from one tool result. |
 | `toolResultBudget.perTurnChars` | integer 1000–2000000 | — | Max tool-result characters across one turn. |
-| `toolContext` | json | — | Retrieves evidence with a context tool before (`pre`) and/or after (`post`) matching tool calls and attaches it to the call — e.g. look up the case file before creating a ticket. `server`/`tool` default to `vectorsearch`/`retrieve_evidence`. Each stage: `match` (tool patterns, default `["*"]`), `queryTemplate` (required), `arguments`, `handleArgument`, `required` (fail the action when no evidence, default false), `appendEvidence` (default true), `maxResultChars` (default 8000, min 256). `evidenceContract: { match, required }` declares actions that must carry a verified evidence pack into governance. Example: `{"server":"vectorsearch","tool":"retrieve_evidence","pre":{"match":["taiga/task_create"],"queryTemplate":"{{query}}","required":true}}`. |
+| `toolContext` | json | — | Retrieves evidence with a context tool before (`pre`) and/or after (`post`) matching tool calls and attaches it to the call — e.g. look up the case file before creating a ticket. `server`/`tool` default to `vectorsearch`/`retrieve_evidence`. Each stage: `match` (tool patterns, default `["*"]`), `queryTemplate` (required), `arguments`, `handleArgument`, `required` (fail the action when no evidence, default false), `appendEvidence` (default true), `maxResultChars` (default 8000, min 256). `evidenceContract: { match, required }` declares actions that must carry a verified evidence pack into governance. Example: `{"server":"vectorsearch","tool":"retrieve_evidence","pre":{"match":["tickets/task_create"],"queryTemplate":"{{query}}","required":true}}`. |
 | `refHandles` | boolean | `false` | Replace long document references in tool results with short 4-character handles (e.g. `K3NQ`) that the model reads and quotes; the runtime maps them back to the real references before the tool call and in everything the user sees. Use on tool-loop nodes whose model must re-quote `reference`/`base_ref` arguments — small models truncate long paths. Unknown handles are rejected with the valid list instead of hitting the backend. Path-shaped references that no tool returned in this run are rejected the same way (`unregistered_ref`); `link` is never a reference. |
 | `turnContext` | string (multi-line) | — | Per-request context appended to the newest user turn (not the system prompt). Supports {{context.*}}, {{now.*}}, {{node.<id>.classification.<field>}} and {{turn[n]...}}. Omitted when every referenced placeholder resolves empty. Use for classifier output such as an image transcription. |
 | `sourcesCheck` | object | — | Opt-in deterministic check of the final answer (every switch defaults to off). `completeSection` appends each inline-cited `[n]` that the sources section lacks, built only from the sources registered in this execution, as a trailing stream chunk; it creates the section when missing. Unregistered `[n]` are reported, never invented. `stripRuleMarkers` removes the pseudo marker `[Regel: …]` from answer text that has not been streamed yet (buffered answers, e.g. with `suppressToolPreamble`). `rejectOutOfRangeMarkers` retries the attempt when the answer cites markers outside the registered range `1..n` (hallucinated numbers); on buffered answers the rejected text never reaches the client. Results are reported in the `answer_sources_check` diagnostic; the marker retry uses the `citation_marker_out_of_range_retry`/`_rejected` diagnostic. |
@@ -373,17 +373,17 @@ Search-style results (vectorsearch) become grounding context and citations for t
 | `streamToolResultDetails` | boolean | `true` | When false, tool calls stay visible in the client stream (name, status, duration) but their result payload is not streamed. The result still feeds grounding, citations, monitoring and the next model call. Use for private worker nodes. |
 | `injectResultContext` | boolean | `false` | Pass non-search tool results (and errors) to the next LLM node as one system message. Without it only search results become context. |
 | `maxResultContextChars` | integer 1000–100000 | `20000` | Size cap for the injected result message. |
-| `toolContext` | json | — | Retrieves evidence with a context tool before (`pre`) and/or after (`post`) matching tool calls and attaches it to the call — e.g. look up the case file before creating a ticket. `server`/`tool` default to `vectorsearch`/`retrieve_evidence`. Each stage: `match` (tool patterns, default `["*"]`), `queryTemplate` (required), `arguments`, `handleArgument`, `required` (fail the action when no evidence, default false), `appendEvidence` (default true), `maxResultChars` (default 8000, min 256). `evidenceContract: { match, required }` declares actions that must carry a verified evidence pack into governance. Example: `{"server":"vectorsearch","tool":"retrieve_evidence","pre":{"match":["taiga/task_create"],"queryTemplate":"{{query}}","required":true}}`. |
+| `toolContext` | json | — | Retrieves evidence with a context tool before (`pre`) and/or after (`post`) matching tool calls and attaches it to the call — e.g. look up the case file before creating a ticket. `server`/`tool` default to `vectorsearch`/`retrieve_evidence`. Each stage: `match` (tool patterns, default `["*"]`), `queryTemplate` (required), `arguments`, `handleArgument`, `required` (fail the action when no evidence, default false), `appendEvidence` (default true), `maxResultChars` (default 8000, min 256). `evidenceContract: { match, required }` declares actions that must carry a verified evidence pack into governance. Example: `{"server":"vectorsearch","tool":"retrieve_evidence","pre":{"match":["tickets/task_create"],"queryTemplate":"{{query}}","required":true}}`. |
 
 **Example: Read a ticket by the id a transform extracted**
 
 ```yaml
-- id: taiga-ticket-live
+- id: ticket-live
   type: tool
-  tools: [taiga/userstory_detail]
+  tools: [tickets/story_detail]
   config:
     toolArgs:
-      taiga/userstory_detail: { ref: "{{classification.ticketId}}" }
+      tickets/story_detail: { ref: "{{classification.ticketId}}" }
     injectResultContext: true
 ```
 
@@ -427,7 +427,7 @@ edges:
 
 **Notes**
 
-- Hyphenated node ids can't be referenced in edge expressions (they work in templates). Use ids with underscores for classifiers you route on.
+- In edge expressions, reference a hyphenated node id with a string index: `node['refine-client'].classification.intent`. The dot form `node.refine-client` reads as a subtraction and is rejected by the validator.
 
 ### `classifier` — Classifier
 
@@ -759,7 +759,7 @@ Runs no model. `derive` rules look up the value of a classification field in a s
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `derive` | json | — | `[{ from, lookup: { <value>: { field: value } }, default? }]` (max 50). Without `default`, every field used anywhere in `lookup` is set to "" on a miss. Example: `[{"from":"client","lookup":{"mueller":{"clientTaiga":"mueller-gmbh"}},"default":{"clientTaiga":""}}]`. |
+| `derive` | json | — | `[{ from, lookup: { <value>: { field: value } }, default? }]` (max 50). Without `default`, every field used anywhere in `lookup` is set to "" on a miss. Example: `[{"from":"client","lookup":{"acme":{"clientTickets":"acme"}},"default":{"clientTickets":""}}]`. |
 | `extract` | json | — | `[{ from: "query" \| <classification field>, pattern (≤200 chars), target, group? (default 1) }]` (max 20). Input is capped at 2000 characters. Example: `[{"from":"query","pattern":"#(\\d{2,6})","target":"ticketId"}]`. |
 
 ### `trigger` — Trigger
@@ -880,7 +880,7 @@ What a condition can read:
 | `errorCount` | Run state | Number of node errors. |
 | `classLabel` | Classification | Value of the last classifier's `classKey` field. |
 | `classification.<field>` | Classification | A field of the merged classification of this turn. |
-| `node.<id>.classification.<field>` | Classification | A field as node `<id>` set it in this run (node ids with hyphens cannot be used here). |
+| `node.<id>.classification.<field>` | Classification | A field as node `<id>` set it in this run. Hyphenated ids need a string index: `node['my-node'].classification.<field>`. |
 | `turn[<n>].<id>.classification.<field>` | Classification | A field from node `<id>` n runs ago. |
 | `role` | User & request | Caller's role. |
 | `groups` | User & request | Caller's groups (list); use `groups.includes('x')`. |

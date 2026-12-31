@@ -53,6 +53,8 @@
 		"atf-doctor": "bun run scripts/atf-doctor.ts",
 		"atf-doctor:test": "bun test ./scripts/atf-doctor.test.ts ./scripts/atf-doctor-production-example.test.ts",
 		"atf-config": "bun run scripts/atf-config.ts",
+		"atf-init": "bun run scripts/atf-init.ts",
+		"atf-init:test": "bun test ./scripts/atf-init.test.ts",
 		"atf-config:test": "bun test ./scripts/atf-config.test.ts ./scripts/atf-config-example.test.ts",
 		"flow-reference": "bun run apps/runtime/scripts/generate-flow-reference.ts",
 		"flow-reference:check": "bun run apps/runtime/scripts/generate-flow-reference.ts --check",

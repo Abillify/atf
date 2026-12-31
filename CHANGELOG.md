@@ -17,6 +17,113 @@ releases:
   time rather than mid-execution.
 
 ## [Unreleased]
+### Added
+- **Knowledge view backend** (ADR 0037): Runtime serves `GET /monitoring/knowledge/collections`,
+  `/documents`, `/summaries`, `/stats`, `/jobs` and `/jobs/:id`, a read-only proxy to Search
+  and Extract metadata under the new operator permission `knowledge:read` (operator and admin).
+  Each read targets one tenant, forwards only documented query parameters, calls the service
+  with an `operator-read` transaction token for its audience and is audited as
+  `knowledge.read`. Configure `KNOWLEDGE_SEARCH_URL` and `KNOWLEDGE_EXTRACT_URL` (audiences
+  `KNOWLEDGE_SEARCH_AUDIENCE`, `KNOWLEDGE_EXTRACT_AUDIENCE`) in the Runtime and opt in with
+  `OPERATOR_READ_ENABLED=true` plus `TRANSACTION_JWKS_URI` in Search and Extract; Extract also
+  gains `TRANSACTION_ISSUER`, `TRANSACTION_AUDIENCE`, `TRANSACTION_MAX_TTL_SECONDS` (default
+  300), `TRANSACTION_CLOCK_TOLERANCE_SECONDS` and `TRANSACTION_REQUIRE_BINDING`. Without the
+  opt-in both services refuse such tokens on every route. The collection list shows only
+  collections with documents of the tenant; when Search cannot count them it flags the list
+  `countsUnavailable` and logs the failure, and the Runtime answers 502. The deployment manifest
+  switch `knowledgeView.enabled` (default `false`) renders these variables with matching issuer
+  and audiences and the two service hosts in `EGRESS_ALLOW_PRIVATE_HOSTS`; `atf init` writes it
+  disabled, and Search and Extract get `OPERATOR_READ_ENABLED=false` explicitly. See
+  [DEPLOYMENT.md](DEPLOYMENT.md#knowledge-view-in-control).
+- **Knowledge base page in Control** (ADR 0037): `/knowledge` in the Connections area shows one
+  tenant's collections, the documents, folders and summaries of a selected collection,
+  extraction jobs with a job's progress, and recent ingest and search statistics, all read
+  through `GET /monitoring/knowledge/*`. A tenant field serves operators whose identity carries
+  no tenant; an unconfigured Runtime shows a "not configured" state. Metadata only, no write
+  actions. The page and its navigation entry require the operator role; a viewer sees a
+  notice instead.
+- **Verifiable answers** (`@atf/answer-seal`, preview): the browser checks a Decision_Receipt
+  itself — COSE_Sign1 signature against the receipt JWKS, the shown answer text against the
+  signed `response_hash` — and shows the signed sources, pseudonymised values, approvals and
+  grounding. Control's receipt panel shows the seal after **Verify**; any chat frontend can
+  embed `<atf-answer-seal>` (about 17 KB, CSP-safe). See [ANSWER-SEAL.md](docs/ANSWER-SEAL.md).
+- **`atf init`** (`bun run atf-init`): guided first installation. Writes a deployment manifest
+  with file-referenced secrets, generated Ed25519 signing keys, session secrets, peppers and
+  database URLs (`0600`), the role passwords for the least-privilege database roles, rendered
+  env files (Runtime, Search, Extract, Control), Helm values and/or Compose environment blocks,
+  and a `NEXT-STEPS.md`, then runs `atf-doctor --manifest`. The generated production
+  configuration passes `atf-doctor` with no fatal finding. See
+  [DEPLOYMENT.md](DEPLOYMENT.md#first-installation-with-atf-init).
+- **Runtime**: media links (`/v1/media/:id`, used by `show_figure` and image tools) are shared
+  between replicas when `DATABASE_URL` is set: a write-through store keeps the local copy and
+  writes `media_objects` (migration 67); the route falls back to the table for links minted on
+  another replica, and expired rows are swept every 15 minutes. Scheduled red teaming
+  (`RED_TEAM_SCHEDULE_FLOWS`) claims each interval through an atomic lease in
+  `scheduler_leases` (migration 68), so it runs once per interval across the cluster. The
+  readiness warnings for both now apply only without `DATABASE_URL`.
+- **Search**: `FTS_COMPOUND_SPLIT=index` splits long German compounds at ingest as well as at
+  query time. The parts of each compound in a newly written chunk (v1 and v2 ingest) are added
+  to its `ts_search` as lexemes, so a query for a part finds the compound; `query` keeps the
+  query-side-only behaviour.
+- **Docs**: [OPERATIONS-TCO.md](docs/OPERATIONS-TCO.md) sizes the reranker for German corpora;
+  the documentation index lists `COMPATIBILITY.md` and three runbooks that were unlinked;
+  the README names all fourteen packages.
+### Changed
+- **Support policy**: before 1.0 every minor release is supported for 90 days from its
+  release date (was: the two most recent minors). Security fixes ship in the latest minor and,
+  for an older minor inside its window, as patch releases from `release/X.Y`
+  ([SECURITY.md](SECURITY.md), [ADR 0062 amendment](docs/adr/0062-support-period-and-vulnerability-handling.md)).
+  `release/0.46` and `release/0.47` exist.
+- **Control**: with `ATF_PROFILE=production` the session mode defaults to `bff` (token held
+  server-side in an encrypted HttpOnly cookie); `CONTROL_SESSION_MODE=token` is the explicit
+  opt-in for the browser-held token. Pinned Studio runs, which hold prompts and answers, are
+  kept in sessionStorage instead of localStorage, and pins left by older versions are removed.
+- **Runtime**: an incomplete authentication configuration now aborts startup in every
+  profile, not only in production: `AUTHN_MODE=oidc` without `OIDC_ISSUER`, and
+  `JWT_JWKS_URL` without both `JWT_ISSUER` and `JWT_AUDIENCE`. Both used to start a service
+  that answered every credential with 401 (explicit modes) or ignored the JWKS URL. See
+  [UPGRADE.md](docs/UPGRADE.md#047-048-secure-defaults-outside-production).
+- **Extract** (console): the operator console at `/` is served in English (`<html lang="en">`)
+  instead of German: tabs, labels, hints, status and error messages. The tabs are now
+  *Convert*, *Simple ingest*, *Advanced ingest*, *Jobs* and *Health*. Element ids, routes and
+  request headers are unchanged. The login page shown with `MONITOR_TOKEN` or SSO is English
+  too (*Sign in*, *Sign in with SSO*, *Invalid token*).
+- **Control**: the ⌘K button in the header is named by its visible text (*Search…*) instead
+  of "Command palette", which it keeps as tooltip (WCAG 2.5.3 label in name).
+### Deprecated
+- **Gate**: the tool type `taigaApi` is product-specific and leaves the Gate core in 0.49.
+  A configured `taigaApi` tool logs a deprecation warning at startup. See
+  [DEPRECATIONS.md](docs/DEPRECATIONS.md).
+### Security
+- **Search, Extract**: every response carries `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy` and a
+  CSP with `frame-ancestors 'none'`. The Extract upload UI and the Search test page run under a
+  per-response nonce CSP (`script-src 'nonce-…'`); the Search test page no longer uses inline
+  event handlers. The helpers live in `@atf/security-kit` (`baseSecurityHeaders`,
+  `htmlPageSecurityHeaders`, `applyScriptNonce`).
+### Fixed
+- **Outpost desktop**: the keychain bridge treats keyring 4's "No matching credential found"
+  as a missing key, so reading or deleting a key that does not exist succeeds with no value
+  instead of failing. The OAuth loopback decodes percent-encoded UTF-8 (`%C3%A4` → `ä`) in
+  the redirect query and no longer panics on a `%` followed by a multi-byte character.
+- **Deployment manifest**: `keys.transaction` rendered the removed HS256 settings
+  (`AGENT_TRANSACTION_SECRET`, `MCPGATE_TRANSACTION_HS256_SECRET`), which a 0.38+ Runtime
+  refuses. It now renders `TRANSACTION_SIGNING_KEY` (Ed25519 PKCS8) for the Runtime and
+  `MCPGATE_TRANSACTION_JWKS_URI` pointing at the Runtime's transaction JWKS for each Gate.
+- **Gate**: database tool templates escape every `?` the compiler does not emit itself, so a
+  question mark in a string literal, a comment, a quoted identifier, a dollar-quoted body
+  (`$$…$$`, `$tag$…$tag$`), an `E'…'` literal or the PostgreSQL JSONB operators `?`, `?|`
+  and `?&` no longer shifts or breaks the bindings. Bind tokens inside dollar-quoted
+  bodies and `E'…'` literals are left untouched, like in ordinary string literals.
+  A question mark written as `\?` keeps working.
+- **Search and Extract**: with `TRUST_PROXY=true` the DPoP check compares the proof with the
+  forwarded scheme and host, so DPoP-bound transaction tokens work behind a TLS-terminating proxy.
+- **Runtime**: edge and `when` conditions accept the documented deep paths
+  `node.<id>.classification.<field>` and `turn[<n>].<id>.classification.<field>`. The
+  validator rejected every path deeper than two segments ("Unexpected token ".""), and a
+  missing intermediate value aborted the whole expression. A hyphenated node id is reached
+  with a string index, `node['my-node'].classification.<field>`; the dot form
+  `node.my-node` is rejected with that hint instead of being read as a subtraction.
 
 ## [0.47.4] - 2026-12-29
 

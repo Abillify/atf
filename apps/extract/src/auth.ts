@@ -19,7 +19,11 @@
  * model for the whole fabric.
  */
 
-import { createStaticTokenMatcher, safeEqual } from "@atf/security-kit";
+import {
+  createStaticTokenMatcher,
+  peekOperatorReadToken,
+  safeEqual,
+} from "@atf/security-kit";
 import type { Request, RequestHandler } from "express";
 import type { AuthnMode } from "./config.js";
 import type { JwtVerifier } from "./jwt-verifier.js";
@@ -80,22 +84,22 @@ export interface LoginPageOptions {
 export function getLoginPageHtml(options: LoginPageOptions = {}): string {
   const { error, showTokenForm = true, oidcLoginPath } = options;
   const ssoBlock = oidcLoginPath
-    ? `<p><a class="sso" href="${htmlEscape(oidcLoginPath)}">Mit SSO anmelden</a></p>`
+    ? `<p><a class="sso" href="${htmlEscape(oidcLoginPath)}">Sign in with SSO</a></p>`
     : "";
   const tokenBlock = showTokenForm
     ? `<form method="POST" action="/login">
       <label for="token">Token</label>
       <input id="token" type="password" name="token" autocomplete="current-password" />
-      <button type="submit">Anmelden</button>
+      <button type="submit">Sign in</button>
     </form>`
     : "";
-  const separator = ssoBlock && tokenBlock ? '<p class="or">oder</p>' : "";
+  const separator = ssoBlock && tokenBlock ? '<p class="or">or</p>' : "";
   return `<!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ATF Extract — Anmeldung</title>
+  <title>ATF Extract — Sign in</title>
   <style>
     :root { color-scheme: light dark; }
     body { font: 16px/1.5 system-ui, sans-serif; margin: 0; display: grid; place-items: center; min-height: 100vh; }
@@ -209,6 +213,17 @@ export function createAuthMiddleware(
       : null;
     if (bearerToken === null) {
       unauthorized(res);
+      return;
+    }
+    // ADR 0037: an operator-read transaction token is accepted only on the
+    // knowledge read endpoints (operator-read-auth.ts), never here.
+    if (peekOperatorReadToken(bearerToken)) {
+      res.status(403).json({
+        error:
+          "Operator-read tokens are accepted only on the knowledge read endpoints",
+        code: "OPERATOR_READ_NOT_ALLOWED",
+        retryable: false,
+      });
       return;
     }
 
@@ -383,6 +398,6 @@ export function createLoginHandler(
       res.redirect("/");
       return;
     }
-    res.status(200).type("html").send(getLoginPageHtml({ error: "Ungültiger Token" }));
+    res.status(200).type("html").send(getLoginPageHtml({ error: "Invalid token" }));
   };
 }

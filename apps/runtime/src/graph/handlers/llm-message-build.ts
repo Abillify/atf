@@ -640,7 +640,7 @@ export async function buildLlmMessages(params: {
     for (const server of [...activeServers].sort()) {
       const instr = runtime.mcpWrapper.getInstructions(server);
       if (instr !== undefined && instr.trim() !== "") {
-        // Compact repeated entries in list lines (e.g. taiga's duplicated
+        // Compact repeated entries in list lines (e.g. a ticket tool's duplicated
         // "Known epics") before injecting — this text is re-sent on every
         // agent-loop step, so trimming it saves input tokens per turn.
         blocks.push(`### ${server}\n${dedupeGuidanceListLines(instr.trim())}`);

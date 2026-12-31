@@ -120,6 +120,7 @@ lives at
 | `tls` | `mode: terminated-by-proxy` (default) \| `native` \| `spiffe`. `native` requires `certFile` and `keyFile`. |
 | `keys` | Signing keys as `file:`/`env:` references only — `evidence`, `receipts`, `transaction`. A manifest never contains key material. |
 | `providers` | Model provider instances (`name`, `protocol`, `url`, `region`, `apiKey` as a `file:`/`env:` reference). Rendered into the Runtime's `PROVIDERS`. |
+| `knowledgeView` | `enabled: false` (default) \| `true`. The read-only knowledge view in Control ([ADR 0037](adr/0037-knowledge-management-in-control.md)). Disabled, Search and Extract get `OPERATOR_READ_ENABLED=false`. Enabled, the Runtime gets `KNOWLEDGE_SEARCH_URL`, `KNOWLEDGE_EXTRACT_URL`, the `KNOWLEDGE_*_AUDIENCE` pair and both hosts in `EGRESS_ALLOW_PRIVATE_HOSTS` (an override of that variable or of `EGRESS_ALLOWED_HOSTS` stays verbatim; the render report names the hosts it leaves out), and Search and Extract get `OPERATOR_READ_ENABLED=true`, `TRANSACTION_JWKS_URI` (the Runtime JWKS), `TRANSACTION_ISSUER` and `TRANSACTION_AUDIENCE` matching the Runtime. |
 | `overrides` | Per-service direct variable overrides (`runtime`/`search`/`extract`/`gate`) — the escape hatch; every applied override is listed in the render report and should be reviewed. |
 
 ## Consistency rules
@@ -134,6 +135,8 @@ not in the services):
 - `profile: production` requires TLS: the schema has no `tls.mode: none`, and
   `native` mode must carry both `certFile` and `keyFile`.
 - A Gate's `transactionAudience` must appear in the Runtime's `identity.audiences`.
+- `knowledgeView.enabled: true` requires `keys.transaction` and the URLs of
+  the Runtime, Search and Extract.
 
 ## Relationship to the environment files
 

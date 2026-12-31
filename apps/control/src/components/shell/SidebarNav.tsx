@@ -4,8 +4,9 @@
 
 import type React from "react";
 import Link from "next/link";
+import type { AuthRole } from "../../lib/auth/types";
 import { useI18n } from "../../lib/i18n";
-import { matchNavItem, NAV_GROUPS } from "../../lib/nav";
+import { matchNavItem, NAV_GROUPS, visibleTo } from "../../lib/nav";
 
 const LINK =
   "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
@@ -15,7 +16,7 @@ const IDLE = "text-muted-foreground hover:bg-muted hover:text-foreground";
 /**
  * Grouped navigation, shared by the desktop sidebar and the mobile drawer. The
  * sidebar lists areas; the drawer lists their pages too (`expanded`), because
- * the area tabs are easy to miss on a phone.
+ * the area tabs are easy to miss on a phone. Pages above `userRole` are left out.
  */
 export function SidebarNav({
   pathname,
@@ -24,6 +25,7 @@ export function SidebarNav({
   pendingApprovals = 0,
   onNavigate,
   firstLinkRef,
+  userRole,
 }: {
   pathname: string;
   collapsed?: boolean;
@@ -31,6 +33,7 @@ export function SidebarNav({
   pendingApprovals?: number;
   onNavigate?: () => void;
   firstLinkRef?: React.Ref<HTMLAnchorElement>;
+  userRole?: AuthRole;
 }): React.JSX.Element {
   const { t } = useI18n();
   const current = matchNavItem(pathname);
@@ -51,7 +54,8 @@ export function SidebarNav({
               const Icon = area.icon;
               const label = t(area.areaKey);
               const active = current?.area === area;
-              const single = area.items.length === 1;
+              const items = visibleTo(area.items, userRole);
+              const single = items.length === 1;
               const pending = area.items[0].href === "/approvals" ? pendingApprovals : 0;
               const nested = expanded && !single;
               return (
@@ -84,7 +88,7 @@ export function SidebarNav({
                   </Link>
                   {nested && (
                     <div className="mb-1 ml-5 flex flex-col border-l border-border pl-2">
-                      {area.items.map((item) => {
+                      {items.map((item) => {
                         const here = current?.href === item.href;
                         return (
                           <Link

@@ -338,7 +338,11 @@ export function rowAclForRevision(
 ): RowAcl {
   const users = normalizeAclList(requested.users);
   const groups = normalizeAclList(requested.groups);
-  if (scope.authorizationBypass || scope.service) {
+  if (
+    scope.authorizationBypass ||
+    scope.service ||
+    scope.scopes.includes("vectorsearch.acl.manage")
+  ) {
     if (users.length > 0 || groups.length > 0) return { allowedUsers: users, allowedGroups: groups };
     return {
       allowedUsers: normalizeAclList(collectionAcl?.allowedUsers ?? []),

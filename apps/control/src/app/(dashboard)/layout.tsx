@@ -40,7 +40,7 @@ import { AreaTabs } from "../../components/shell/AreaTabs";
 import { SettingsMenu } from "../../components/shell/SettingsMenu";
 import { SidebarNav } from "../../components/shell/SidebarNav";
 import { useShellActions } from "../../components/shell/useShellActions";
-import { NAV_ITEMS } from "../../lib/nav";
+import { NAV_ITEMS, visibleTo } from "../../lib/nav";
 
 const SIDEBAR_KEY = "aiperator_sidebar_collapsed";
 const APPROVALS_POLL_MS = 30_000;
@@ -82,8 +82,9 @@ export default function DashboardLayout({
     retry: false,
   });
 
+  const navItems = visibleTo(NAV_ITEMS, role);
   const paletteItems: CommandItem[] = [
-    ...NAV_ITEMS.map((i) => ({
+    ...navItems.map((i) => ({
       id: i.href,
       label: t(i.labelKey),
       hint: t(i.hintKey),
@@ -91,7 +92,7 @@ export default function DashboardLayout({
       icon: i.icon,
     })),
     // The first tab is the page itself.
-    ...NAV_ITEMS.flatMap((i) =>
+    ...navItems.flatMap((i) =>
       (i.tabs ?? []).slice(1).map((tab) => ({
         id: `${i.href}?tab=${tab.id}`,
         label: t(tab.labelKey),
@@ -241,13 +242,16 @@ export default function DashboardLayout({
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           {/* ⌘K trigger — full control on md+, icon-only on mobile.
               Visibility lives on the wrapper span: the Button primitive hardcodes
-              `inline-flex`, which overrides a plain `hidden` utility. */}
+              `inline-flex`, which overrides a plain `hidden` utility. The
+              full control is named by its visible text (WCAG 2.5.3 label in
+              name); the icon-only one carries the palette name. */}
           <span className="hidden md:inline-flex">
             <Button
               variant="outline"
               size="sm"
               onClick={() => setPaletteOpen(true)}
-              aria-label={t("chrome.palette")}
+              title={t("chrome.palette")}
+              aria-keyshortcuts="Meta+K"
               className="gap-2 text-muted-foreground"
             >
               <Search className="h-4 w-4" aria-hidden="true" />
@@ -289,6 +293,7 @@ export default function DashboardLayout({
               pathname={pathname}
               collapsed={collapsed}
               pendingApprovals={pendingApprovals}
+              userRole={role}
             />
           </div>
           <div className="border-t border-border p-2">
@@ -367,6 +372,7 @@ export default function DashboardLayout({
                 pendingApprovals={pendingApprovals}
                 onNavigate={closeDrawer}
                 firstLinkRef={drawerFirstLinkRef}
+                userRole={role}
               />
             </div>
           </div>
@@ -377,7 +383,7 @@ export default function DashboardLayout({
             (WCAG 2.1.1 — scrollable-region-focusable) and doubles as a
             skip-to-content target. */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <AreaTabs pathname={pathname} />
+          <AreaTabs pathname={pathname} userRole={role} />
           <main
             id="main-content"
             // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable region must stay keyboard-reachable (WCAG 2.1.1 scrollable-region-focusable)

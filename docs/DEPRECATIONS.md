@@ -7,7 +7,10 @@ Every option, field and header that still works but is scheduled for removal.
 The [stability contract](STABILITY.md) describes how deprecations work from
 1.0.0 on.
 
-Nothing is deprecated at the moment.
+| What | Deprecated in | Removed in | Replacement |
+| --- | --- | --- | --- |
+| Gate tool type `taigaApi` | 0.48 | 0.49 | An `http` tool with the caller's transaction token, or the `taigaApi` executor as an out-of-tree example that 0.49 ships under `deploy/examples/gate/` with its tests. The type is specific to one product and does not belong in the generic Gate core. |
+
 
 The options that were on this list until 0.42 are removed. The table with their
 replacements is in

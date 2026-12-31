@@ -276,6 +276,18 @@
         ]
       }
     },
+    "knowledgeView": {
+      "default": {
+        "enabled": false
+      },
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        }
+      }
+    },
     "overrides": {
       "default": {},
       "type": "object",

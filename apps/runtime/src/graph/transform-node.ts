@@ -190,7 +190,7 @@ export function applyTransformExtractRule(
  *
  * Typical use: a classifier emits a single canonical key (e.g. `client`) and a
  * downstream `transform` node expands it into the per-collection tag fields the
- * `ragProfiles` reference (`clientClientdocs`, `clientTaiga`, …). A transform
+ * `ragProfiles` reference (`clientClientdocs`, `clientTickets`, …). A transform
  * can additionally extract a bounded regex capture from the request, such as a
  * concrete ticket ID, without involving an LLM. Placing both rules in YAML
  * keeps domain policy out of runtime code.

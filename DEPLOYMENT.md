@@ -10,10 +10,65 @@ Environment-specific stack definitions, operational flows, and customer configur
 
 Use `deploy/examples/README.md`. Its auth-off settings, deterministic mock model, local password, and development servers are intentionally unsafe for production.
 
+## First installation with `atf init`
+
+`bun run atf-init` asks for the facts a deployment cannot guess — public HTTPS URL, OIDC
+issuer, database host, model, embedding and vision endpoints, target platform — and writes a
+reviewable starting point: an `atf.yaml` manifest whose secrets are file references, a
+`secrets/` directory with generated Ed25519 signing keys (evidence, receipts, transaction
+tokens), session secrets, peppers and database URLs (files `0600`, directory `0700`), a
+`db-roles.sql` with the passwords of the least-privilege roles, rendered env files for every
+service including Control, Helm values and/or Compose environment blocks, and a
+`NEXT-STEPS.md` with what is left by hand (TLS, OIDC clients, migrations and RLS setup,
+policies). It ends with `atf-doctor --manifest`; exit code `0` means no fatal finding.
+
+```bash
+bun run atf-init --non-interactive --out ./atf-prod \
+  --public-url https://atf.example.com --oidc-issuer https://id.example.com/realms/atf \
+  --provider-url https://llm.example.com/v1 --embed-url https://embed.example.com \
+  --vision-url https://llm.example.com/v1 --vision-model <model> --target both
+```
+
+TLS is checked, not generated: the public URL must use `https`, and `--check-tls` connects to it.
+Without arguments the command asks interactively. `--help` lists every option.
+
 ## Deployment manifest (`atf.yaml`)
 
 Describe a deployment in one validated file and generate every service's environment from it: [docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md). The manifest is the declared source (profile, tenancy, identity, services, TLS, key references); the environment files stay the runtime interface, rendered deterministically by `bun run atf-config render` and checked in one pass by `bun run atf-doctor --manifest`.
 
+## Knowledge view in Control
+The read-only knowledge base page in Control (`/knowledge`,
+[ADR 0037](docs/adr/0037-knowledge-management-in-control.md)) is off by default. Control only
+talks to the Runtime; the Runtime reads Search and Extract with a short-lived transaction token
+(`purpose: "operator-read"`, one tenant) and audits every read as `knowledge.read`. To turn it on:
+- **Runtime:** `KNOWLEDGE_SEARCH_URL` and `KNOWLEDGE_EXTRACT_URL` (the services' base URLs) and a
+  transaction signing key (`TRANSACTION_SIGNING_KEY` or `TRANSACTION_SIGNING_KEY_FILE`).
+  `KNOWLEDGE_SEARCH_AUDIENCE` (default `vectorsearch`) and `KNOWLEDGE_EXTRACT_AUDIENCE` (default
+  `extract`) name the token audience per service. The Runtime reads both services through its
+  egress guard: list their hosts in `EGRESS_ALLOW_PRIVATE_HOSTS` when they resolve to private
+  addresses (in-cluster service names do), and in `EGRESS_ALLOWED_HOSTS` when that allowlist is
+  set; otherwise the reads answer `502` with `outbound address not allowed`.
+- **Search and Extract:** `OPERATOR_READ_ENABLED=true`, `TRANSACTION_JWKS_URI` pointing at the
+  Runtime's `/.well-known/atf-transaction-jwks.json`, `TRANSACTION_ISSUER` equal to the Runtime's
+  `AGENT_TRANSACTION_ISSUER` (default `aiperator`; Search's own default `vectorsearch-client` does
+  not match) and `TRANSACTION_AUDIENCE` equal to the Runtime's `KNOWLEDGE_*_AUDIENCE` for that
+  service. Both services refuse to start with `OPERATOR_READ_ENABLED=true` and no
+  `TRANSACTION_JWKS_URI`. `TRANSACTION_MAX_TTL_SECONDS` (Search default 900, Extract default
+  300) must be at least the Runtime's `AGENT_TRANSACTION_TTL_SECONDS` (default 60);
+  `TRANSACTION_REQUIRE_BINDING=true` refuses tokens without an mTLS or DPoP sender constraint.
+  Behind a TLS-terminating proxy set `TRUST_PROXY=true` and let the proxy send
+  `X-Forwarded-Proto`: the Runtime's DPoP proof covers the `https://` address it called.
+- **Access:** the Runtime grants `knowledge:read` to the roles `operator` and `admin`; Control
+  shows the page and its navigation entry to those roles only. An identity without a verified
+  tenant claim (a shared `OPERATOR_TOKENS` entry, an OIDC token without a tenant claim) must
+  pick the tenant on the page and can pick any tenant; issue tenant claims to operators who
+  must stay within one tenant.
+With the manifest, `knowledgeView: { enabled: true }` in `atf.yaml` renders all of the above
+with matching issuer and audiences and the two hosts in `EGRESS_ALLOW_PRIVATE_HOSTS`
+([docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md));
+`atf init` writes it as `enabled: false`. Until both sides are configured the Runtime routes
+`GET /monitoring/knowledge/*` answer `503` naming the missing variable, and Search or Extract
+refuse the token with `403`.
 ## Extract Outpost
 
 The Extract Outpost runs as the non-root `atf-outpost` container. Mount the read-only configuration at `/config/outpost.yaml`, persistent state at `/data` and local sources below `/sources/*`. Its unauthenticated health endpoint defaults to `127.0.0.1:8787`; bind it publicly only behind an authenticated network boundary.

@@ -9,7 +9,7 @@ import { describe, expect, test } from "vitest";
 import { AreaTabs } from "../components/shell/AreaTabs";
 import { SidebarNav } from "../components/shell/SidebarNav";
 import { LocaleProvider } from "../lib/i18n";
-import { NAV_GROUPS, NAV_ITEMS } from "../lib/nav";
+import { NAV_GROUPS, NAV_ITEMS, visibleTo } from "../lib/nav";
 
 const render = (ui: React.ReactNode) =>
   renderBare(<LocaleProvider initialLocale="en">{ui}</LocaleProvider>);
@@ -72,5 +72,23 @@ describe("navigation", () => {
   test("an area with one page has no tabs", () => {
     const { container } = render(<AreaTabs pathname="/studio" />);
     expect(container).toBeEmptyDOMElement();
+  });
+  test("the knowledge base is listed for operators and admins only", () => {
+    const knowledge = (role: Parameters<typeof visibleTo>[1]) =>
+      visibleTo(NAV_ITEMS, role).some((i) => i.href === "/knowledge");
+    expect(knowledge(undefined)).toBe(false);
+    expect(knowledge("viewer")).toBe(false);
+    expect(knowledge("operator")).toBe(true);
+    expect(knowledge("admin")).toBe(true);
+    expect(visibleTo(NAV_ITEMS, "viewer")).toHaveLength(NAV_ITEMS.length - 1);
+  });
+  test("the drawer and the area tabs leave out pages above the role", () => {
+    const { unmount } = render(<SidebarNav pathname="/providers" expanded userRole="viewer" />);
+    expect(screen.queryByRole("link", { name: "Knowledge base" })).not.toBeInTheDocument();
+    unmount();
+    render(<SidebarNav pathname="/providers" expanded userRole="operator" />);
+    expect(screen.getByRole("link", { name: "Knowledge base" })).toHaveAttribute("href", "/knowledge");
+    const { container } = render(<AreaTabs pathname="/providers" userRole="viewer" />);
+    expect(within(container).queryByRole("link", { name: "Knowledge base" })).not.toBeInTheDocument();
   });
 });

@@ -162,7 +162,9 @@ export function renderDeployment(manifest: Manifest): RenderedDeployment {
   }
   addSecret(runtime.vars, runtime.comments, "EVIDENCE_SIGNING_KEY", manifest.keys.evidence);
   addSecret(runtime.vars, runtime.comments, "RECEIPT_SIGNING_KEY", manifest.keys.receipts);
-  addSecret(runtime.vars, runtime.comments, "AGENT_TRANSACTION_SECRET", manifest.keys.transaction);
+  // EdDSA transaction tokens (HS256 was removed in 0.38): the Runtime signs
+  // with this PKCS8 key and publishes the public key as JWKS.
+  addSecret(runtime.vars, runtime.comments, "TRANSACTION_SIGNING_KEY", manifest.keys.transaction);
   renderProviders(manifest, runtime);
 
   // ---- Search -----------------------------------------------------------
@@ -213,6 +215,9 @@ export function renderDeployment(manifest: Manifest): RenderedDeployment {
   }
   applyTls(extract, manifest, viaProxy, notes, "Extract");
 
+  // ---- Knowledge view (ADR 0037) -------------------------------------------
+  renderKnowledgeView(manifest, runtime, search, extract, notes);
+
   // ---- Gates -------------------------------------------------------------
   const gates: RenderedEnv[] = [];
   const gateFragments: RenderedGateFragment[] = [];
@@ -230,14 +235,17 @@ export function renderDeployment(manifest: Manifest): RenderedDeployment {
     if (gate.transactionAudience !== undefined) {
       env.vars.MCPGATE_TRANSACTION_AUDIENCE = gate.transactionAudience;
     }
-    // The Gate verifies the Runtime's HS256 transaction tokens with the same
-    // key; the manifest carries it once under keys.transaction.
-    addSecret(
-      env.vars,
-      env.comments,
-      "MCPGATE_TRANSACTION_HS256_SECRET",
-      manifest.keys.transaction,
-    );
+    // The Gate verifies the Runtime's EdDSA transaction tokens against the
+    // Runtime's published JWKS; the private key never leaves the Runtime.
+    if (manifest.keys.transaction !== undefined) {
+      if (manifest.services.runtime.url !== undefined) {
+        env.vars.MCPGATE_TRANSACTION_JWKS_URI = `${manifest.services.runtime.url}/.well-known/atf-transaction-jwks.json`;
+      } else {
+        env.comments.push(
+          "MCPGATE_TRANSACTION_JWKS_URI: set services.runtime.url so the Gate can verify transaction tokens",
+        );
+      }
+    }
     if (viaProxy) env.vars.TRUST_PROXY = "true";
     gates.push(env);
     const fragment = renderGateFragment(gate, manifest, viaProxy, multi);
@@ -287,6 +295,97 @@ export function renderDeployment(manifest: Manifest): RenderedDeployment {
     gateFragments,
     report: { overrides: overrideKeys.sort(), notes },
   };
+}
+
+/** Runtime default of `AGENT_TRANSACTION_ISSUER` (docs/CONFIGURATION.md). */
+const RUNTIME_TRANSACTION_ISSUER = "aiperator";
+/** Defaults of the services' `TRANSACTION_AUDIENCE` the knowledge reads must match. */
+const SEARCH_TRANSACTION_AUDIENCE = "vectorsearch";
+const EXTRACT_TRANSACTION_AUDIENCE = "extract";
+
+/**
+ * Knowledge view (ADR 0037). Disabled: Search and Extract say so explicitly
+ * (`OPERATOR_READ_ENABLED=false`) and the Runtime gets no knowledge URLs, so
+ * its routes answer 503. Enabled (validated to have the transaction key and
+ * all three URLs): the Runtime proxies to Search and Extract, and both verify
+ * the operator-read token against the Runtime JWKS with the Runtime's issuer
+ * and their own audience. Issuer and audiences follow the overrides when the
+ * manifest sets them, so the pair always matches.
+ *
+ * The Runtime reads both services through its egress guard, which refuses
+ * private addresses unless the host is in `EGRESS_ALLOW_PRIVATE_HOSTS`, so the
+ * two hosts are rendered there. An override of that variable, or an
+ * `EGRESS_ALLOWED_HOSTS` allowlist, is passed through verbatim; a note names
+ * the hosts it leaves out.
+ */
+function renderKnowledgeView(
+  manifest: Manifest,
+  runtime: RenderedEnv,
+  search: RenderedEnv,
+  extract: RenderedEnv,
+  notes: string[],
+): void {
+  if (!manifest.knowledgeView.enabled) {
+    search.vars.OPERATOR_READ_ENABLED = "false";
+    extract.vars.OPERATOR_READ_ENABLED = "false";
+    return;
+  }
+  const runtimeUrl = manifest.services.runtime.url;
+  const searchUrl = manifest.services.search.url;
+  const extractUrl = manifest.services.extract.url;
+  if (runtimeUrl === undefined || searchUrl === undefined || extractUrl === undefined) return;
+  const issuer = manifest.overrides.runtime?.AGENT_TRANSACTION_ISSUER ?? RUNTIME_TRANSACTION_ISSUER;
+  const searchAudience = manifest.overrides.search?.TRANSACTION_AUDIENCE ?? SEARCH_TRANSACTION_AUDIENCE;
+  const extractAudience = manifest.overrides.extract?.TRANSACTION_AUDIENCE ?? EXTRACT_TRANSACTION_AUDIENCE;
+  const jwks = `${runtimeUrl}/.well-known/atf-transaction-jwks.json`;
+  runtime.vars.KNOWLEDGE_SEARCH_URL = searchUrl;
+  runtime.vars.KNOWLEDGE_EXTRACT_URL = extractUrl;
+  runtime.vars.KNOWLEDGE_SEARCH_AUDIENCE = searchAudience;
+  runtime.vars.KNOWLEDGE_EXTRACT_AUDIENCE = extractAudience;
+  const hosts = [...new Set([searchUrl, extractUrl].map((url) => new URL(url).hostname.toLowerCase()))];
+  runtime.vars.EGRESS_ALLOW_PRIVATE_HOSTS = hosts.join(",");
+  const overridden = manifest.overrides.runtime ?? {};
+  const privateOverride = overridden.EGRESS_ALLOW_PRIVATE_HOSTS;
+  if (privateOverride !== undefined) {
+    const missing = hosts.filter((host) => !listsHost(privateOverride, host, false));
+    if (missing.length > 0) {
+      notes.push(
+        `knowledgeView: overrides.runtime.EGRESS_ALLOW_PRIVATE_HOSTS does not list ${missing.join(", ")}; the Runtime cannot read a private Search or Extract address unless the host or a CIDR range covering it is listed`,
+      );
+    }
+  }
+  const allowedOverride = overridden.EGRESS_ALLOWED_HOSTS;
+  if (allowedOverride !== undefined && allowedOverride.trim() !== "") {
+    const missing = hosts.filter((host) => !listsHost(allowedOverride, host, true));
+    if (missing.length > 0) {
+      notes.push(
+        `knowledgeView: overrides.runtime.EGRESS_ALLOWED_HOSTS does not allow ${missing.join(", ")}; add the host so the Runtime can read Search and Extract`,
+      );
+    }
+  }
+  for (const [env, audience] of [
+    [search, searchAudience],
+    [extract, extractAudience],
+  ] as const) {
+    env.vars.OPERATOR_READ_ENABLED = "true";
+    env.vars.TRANSACTION_JWKS_URI = jwks;
+    env.vars.TRANSACTION_ISSUER = issuer;
+    env.vars.TRANSACTION_AUDIENCE = audience;
+  }
+}
+
+/**
+ * Whether a comma-separated egress host list names `host`: an exact entry, or,
+ * with `suffixes` (the `EGRESS_ALLOWED_HOSTS` syntax), a `.example.com` entry
+ * covering it. Mirrors the Runtime's matching in `security/egress.ts`.
+ */
+function listsHost(list: string, host: string, suffixes: boolean): boolean {
+  return list.split(",").some((raw) => {
+    const entry = raw.trim().toLowerCase().replace(/\.$/, "");
+    if (entry === "") return false;
+    if (suffixes && entry.startsWith(".")) return host === entry.slice(1) || host.endsWith(entry);
+    return host === entry;
+  });
 }
 
 function applyTls(

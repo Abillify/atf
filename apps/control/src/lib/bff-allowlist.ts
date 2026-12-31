@@ -33,7 +33,8 @@ export const BFF_ALLOWED_PREFIXES: readonly string[] = [
   // no dashboard consumer, so proxying it would only add an anonymous route.
   "/health/ready",
   "/mcp/servers",
-  // Covers GET /monitoring/flow-health (flow health page); only the OIDC
+  // Covers GET /monitoring/flow-health (flow health page) and the read-only
+  // knowledge view GET /monitoring/knowledge/* (ADR 0037); only the OIDC
   // auth dance below is denied.
   "/monitoring/",
   "/optimizer/",

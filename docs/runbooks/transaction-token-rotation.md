@@ -52,7 +52,7 @@ signing key, or while an older Runtime signs with HS256, the endpoint answers
 3. **Per-service audiences** (recommended alongside a rotation): set
    `MCPGATE_TRANSACTION_AUDIENCE` on the Gate, `TRANSACTION_AUDIENCE` on
    Search, and `AGENT_TRANSACTION_AUDIENCES` on the Runtime, e.g.
-   `{"taiga":"mcpgate-taiga","search":"vectorsearch"}`. Roll the verifiers
+   `{"tickets":"mcpgate-tickets","search":"vectorsearch"}`. Roll the verifiers
    first, then the Runtime.
 4. **Switch the issuer**: set `TRANSACTION_SIGNING_ALG=EdDSA` (or the chosen
    algorithm) on the Runtime and restart it. Since 0.38 a configured

@@ -30,12 +30,14 @@ import type { MediaStore } from "../graph/media-store.js";
 export function createMediaRouter(store: MediaStore): Hono {
   const router = new Hono();
 
-  router.get("/v1/media/:id", (ctx) => {
+  router.get("/v1/media/:id", async (ctx) => {
     // The extension in the URL is cosmetic — strip it to recover the store id.
     const raw = ctx.req.param("id");
     const id = raw.split(".")[0] ?? raw;
 
-    const media = store.get(id);
+    // Shared stores resolve links minted on another replica.
+    const media =
+      store.lookup !== undefined ? await store.lookup(id) : store.get(id);
     if (media === undefined) {
       return ctx.json(
         {

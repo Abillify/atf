@@ -1046,7 +1046,7 @@ function renderActivityLog() {
     const escapedDetail = detailJson.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     const safeId = 'act-' + (e.id || '').toString().replace(/[^a-zA-Z0-9_-]/g,'_');
     return '<div class="act-item" id="' + safeId + '">' +
-      '<div class="act-header" onclick="(function(el){el.closest(\\'.act-item\\').classList.toggle(\\'open\\')})(this)">' +
+      '<div class="act-header" data-action="toggle-act">' +
         '<span class="act-type-badge ' + typeClass + '">' + typeIcon + ' ' + e.type + '</span>' +
         '<span class="act-status-badge ' + statusClass + '">' + statusIcon + ' ' + e.status + '</span>' +
         '<span class="act-summary">' + escapeHtml(e.summary) + '</span>' +
@@ -1225,7 +1225,7 @@ function showSearchResults(divId, data, isError, searchParams, onNextPage, onPre
     const full = JSON.stringify(vector);
     vectorHtml = '<div class="search-meta-vector">' +
       '<div class="vec-label">Query vector <span style="color:#6366f1;font-size:0.65rem">(click to copy full)</span></div>' +
-      '<div class="vec-value" title="Click to copy" onclick="navigator.clipboard.writeText(' + "'" + full.replace(/'/g, "\\'") + "'" + ').then(()=>{ this.style.color=\\'#6ee7b7\\'; setTimeout(()=>this.style.color=\\'\\',1200); })">' +
+      '<div class="vec-value" title="Click to copy" data-action="copy-vector" data-copy="' + escapeHtml(full) + '">' +
       escapeHtml(preview) + '</div>' +
       '</div>';
   }
@@ -1295,8 +1295,8 @@ function showSearchResults(divId, data, isError, searchParams, onNextPage, onPre
       const contentHtml =
         '<div class="sr-content">' +
         '<div class="sr-content-inner" id="' + contentId + '">' + escapeHtml(r.content || '') + '</div>' +
-        '<button type="button" class="sr-expand" onclick="(function(btn,id){var el=document.getElementById(id);var exp=el.classList.toggle(\\'expanded\\');btn.textContent=exp?\\'▲ less\\':\\'▼ more\\';})(this,\\'' + contentId + '\\')" >▼ more</button>' +
-        '<button type="button" class="sr-details-btn" onclick="(function(btn,id){var row=document.getElementById(id);var open=row.classList.toggle(\\'open\\');btn.innerHTML=open?\\'▲ Details\\':\\'▼ Details\\';})(this,\\'' + detailsRowId + '\\')" >▼ Details</button>' +
+        '<button type="button" class="sr-expand" data-action="expand" data-target="' + contentId + '">▼ more</button>' +
+        '<button type="button" class="sr-details-btn" data-action="details" data-target="' + detailsRowId + '">▼ Details</button>' +
         '<button type="button" class="sr-doc-btn" id="' + docBtnId + '" data-ref="' + escapeHtml(r.base_ref || r.reference || '') + '" data-collection="' + escapeHtml(searchParams.collection || 'documents') + '" data-matched-id="' + escapeHtml(String(r.id || '')) + '">📄 Document</button>' +
         '</div>';
 
@@ -2650,4 +2650,31 @@ document.getElementById('batch-ingest-btn').addEventListener('click', async () =
     });
   });
 })();
+
+// Delegated click actions (no inline handlers, so the page runs under a nonce CSP).
+document.addEventListener("click", function (ev) {
+  var t = ev.target instanceof Element ? ev.target.closest("[data-action]") : null;
+  if (!t) return;
+  var action = t.getAttribute("data-action");
+  if (action === "toggle-act") {
+    var item = t.closest(".act-item");
+    if (item) item.classList.toggle("open");
+  } else if (action === "copy-vector") {
+    var text = t.getAttribute("data-copy") || "";
+    navigator.clipboard.writeText(text).then(function () {
+      t.style.color = "#6ee7b7";
+      setTimeout(function () { t.style.color = ""; }, 1200);
+    });
+  } else if (action === "expand") {
+    var el = document.getElementById(t.getAttribute("data-target") || "");
+    if (!el) return;
+    var exp = el.classList.toggle("expanded");
+    t.textContent = exp ? "▲ less" : "▼ more";
+  } else if (action === "details") {
+    var row = document.getElementById(t.getAttribute("data-target") || "");
+    if (!row) return;
+    var open = row.classList.toggle("open");
+    t.textContent = open ? "▲ Details" : "▼ Details";
+  }
+});
 `;

@@ -77,8 +77,10 @@ export interface PgFactoryCtx {
   ftsRanker: "ts_rank_cd" | "bm25";
   /** FTS_CONTEXTUAL_HEADER=on: weight-D header (title + section path) in ts_search. */
   ftsContextualHeader: boolean;
-  /** FTS_COMPOUND_SPLIT=query: query-side compound splitting per collection. */
+  /** FTS_COMPOUND_SPLIT=query|index: query-side compound splitting per collection. */
   ftsCompoundSplit: boolean;
+  /** FTS_COMPOUND_SPLIT=index: compound parts are also written into ts_search at ingest. */
+  ftsCompoundIndex: boolean;
   /** Lexicon cache backing compound splitting (only consulted when enabled). */
   ftsLexiconCache: FtsLexiconCache;
   quantizationConfig: "none" | "binary";

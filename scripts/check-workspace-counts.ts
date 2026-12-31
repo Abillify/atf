@@ -42,6 +42,8 @@ const NUM_WORDS = [
   "twelve",
   "thirteen",
   "fourteen",
+"fifteen",
+"sixteen",
 ];
 
 /** Word form used by the documents, capitalised for sentence position. */

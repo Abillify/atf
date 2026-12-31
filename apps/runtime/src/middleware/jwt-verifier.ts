@@ -218,7 +218,7 @@ class OidcVerifier implements JwtVerifier {
 /**
  * Composite verifier for the inference plane: accepts a token when ANY of its
  * child verifiers accepts it. Used to let aiperator trust its own IdP
- * application AND one or more additional applications/issuers (e.g. the "taiga"
+ * application AND one or more additional applications/issuers (e.g. a "tickets"
  * Authentik app) at the same time. `enabled` is true whenever at least one
  * child performs real verification; children that are format-only (NoopVerifier)
  * are never added here, so an accepted token always cleared a real signature
@@ -448,7 +448,7 @@ export function createJwtVerifier(
  *
  * In every mode the additional trusted issuers (`JWT_ADDITIONAL_ISSUERS`) are
  * also honoured: the approval gate is exposed on the operator plane, so a token
- * minted by an additional issuer (e.g. the taiga Authentik app) must be able to
+ * minted by an additional issuer (e.g. a second IdP application) must be able to
  * clear operator auth to resolve approvals. The dedicated operator verifier is
  * therefore composed with the extra-issuer verifiers. In the fallback mode the
  * inference verifier already includes them, so it is returned unchanged.

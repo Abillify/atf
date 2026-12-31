@@ -43,7 +43,13 @@ export type OperatorPermission =
   | "approvals:write"
   | "replay:write"
   | "experiments:read"
-  | "audit:read";
+  | "audit:read"
+  /**
+   * Read-only knowledge-base metadata from Search and Extract (ADR 0037).
+   * Separate from `monitoring:read`: the payload is the customer's corpus
+   * metadata (document titles, folder names), not operational metrics.
+   */
+  | "knowledge:read";
 
 /** Permissions granted to each role (admin is the superset). */
 const ROLE_PERMISSIONS: Record<
@@ -62,6 +68,7 @@ const ROLE_PERMISSIONS: Record<
     "experiments:read",
     "approvals:write",
     "replay:write",
+    "knowledge:read",
   ]),
   admin: new Set<OperatorPermission>([
     "monitoring:read",
@@ -72,6 +79,7 @@ const ROLE_PERMISSIONS: Record<
     "replay:write",
     "experiments:read",
     "audit:read",
+    "knowledge:read",
   ]),
 };
 

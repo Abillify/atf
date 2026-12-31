@@ -34,6 +34,10 @@ import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  applyScriptNonce,
+  baseSecurityHeaders,
+  createCspNonce,
+  htmlPageSecurityHeaders,
   pinoLogRedaction,
   profileShadowWarning,
   resolveOperationalProfile,
@@ -41,8 +45,14 @@ import {
   createServerWithOptionalTls,
   startNodeTlsReload,
   createPeerPostureHandler,
+  createLazyRedisDpopReplayCache,
+  createMemoryDpopReplayCache,
+  runWithDpopRequest,
+  runWithPeerCertificate,
   type TlsListenerHandle,
 } from "@atf/security-kit";
+import { createRemoteJWKSet } from "jose";
+import { createOperatorReadJobsAuth } from "./operator-read-auth.js";
 import {
   createTracer,
   formatTraceparent,
@@ -271,6 +281,12 @@ export function createApp(
   overrides: AppOverrides = {},
 ): CreatedApp {
   const app = express();
+  // Response security headers on every route (nosniff, no framing, no referrer);
+  // the HTML pages replace the CSP with a nonce policy below.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    for (const [name, value] of Object.entries(baseSecurityHeaders())) res.setHeader(name, value);
+    next();
+  });
   const logger =
     overrides.logger ??
     withMaskedChildBindings(pino({ level: config.logLevel, base: { pid: process.pid }, ...pinoLogRedaction() }));
@@ -312,6 +328,48 @@ export function createApp(
   // authentication, by createUploadMiddleware.
   app.use(express.json({ limit: config.bodyLimit }));
   app.use(express.urlencoded({ extended: false, limit: config.bodyLimit }));
+  // ── Peer-certificate context (ADR 0070 (c)) ──────────────────────
+  // Bind the mTLS client certificate of this connection to the request scope
+  // so operator-read verification can compare it against `cnf.x5t#S256`.
+  // Forwarded certificate headers are never trusted (RFC 8705 §6.5).
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    runWithPeerCertificate(
+      req.socket as unknown as Parameters<typeof runWithPeerCertificate>[0],
+      () => next(),
+    );
+  });
+  // ── DPoP request context (ADR 0070 (c)) ──────────────────────────
+  // The DPoP header, method and absolute URI of this request, for the
+  // `cnf.jkt` check of an operator-read token (RFC 9449 §4.3). The caller signs
+  // the URI it called, so behind a trusted TLS-terminating proxy the forwarded
+  // scheme and host count. PUBLIC_URL does not: a caller may use another address.
+  const dpopOrigin = createServerUrlResolver({
+    publicUrl: null,
+    port: config.port,
+    trustProxy: config.trustProxy,
+  });
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    runWithDpopRequest(
+      {
+        header: req.headers.dpop,
+        method: req.method,
+        url: `${dpopOrigin(req)}${req.path}`,
+      },
+      () => next(),
+    );
+  });
+  // DPoP proof replay store (RFC 9449 §11.1): Redis-backed when the rate
+  // limiter's Redis is configured, otherwise the expiring in-process cache.
+  const dpopReplayCache =
+    config.rateLimitRedisUrl !== null
+      ? createLazyRedisDpopReplayCache({
+          redisUrl: config.rateLimitRedisUrl,
+          onError: (err) =>
+            logger.warn({ error: String(err) }, "DPoP replay store error"),
+          // Resolve `redis` from this app's node_modules, like Search.
+          importRedis: () => import("redis"),
+        })
+      : createMemoryDpopReplayCache();
 
   // ── Correlation, metrics and trace propagation ────────────────────────────
   const requestIdStorage = new AsyncLocalStorage<string>();
@@ -676,7 +734,7 @@ export function createApp(
   // the machine API (`/v2/jobs`): the job overview UI fetches
   // and drives jobs through the session-cookie path, not a bearer token.
   let jobsRouter: Router | null = null;
-  // Hoisted for the same reason: the "Neuer Job" tab uploads sources through
+  // Hoisted for the same reason: the "Advanced ingest" tab uploads sources through
   // `/ui/uploads`, the cookie twin of `/v2/uploads`.
   let uploadsRouter: Router | null = null;
   const ownsStore = overrides.store === undefined && config.database !== null;
@@ -905,17 +963,22 @@ export function createApp(
   // Browser entry points are limited like the API: /login checks a token,
   // so it must not be open to unthrottled guessing.
   app.get("/", rateLimiter.middleware, webAuth, (_req: Request, res: Response) => {
+    const nonce = createCspNonce();
+    res.set(htmlPageSecurityHeaders(nonce));
     res
       .status(200)
       .type("html")
       .send(
-        getUiPageHtml({
-          logoutPath: oidcProvider !== null ? "/auth/logout" : null,
-          ingestEnabled,
-          jobsEnabled: store !== null,
-          defaultCollection: config.search?.collection ?? "documents",
-          maxUploadBytes: config.maxUploadBytes,
-        }),
+        applyScriptNonce(
+          getUiPageHtml({
+            logoutPath: oidcProvider !== null ? "/auth/logout" : null,
+            ingestEnabled,
+            jobsEnabled: store !== null,
+            defaultCollection: config.search?.collection ?? "documents",
+            maxUploadBytes: config.maxUploadBytes,
+          }),
+          nonce,
+        ),
       );
   });
 
@@ -1073,10 +1136,34 @@ export function createApp(
       }
       requireIngest(req, res, next);
     };
+    // Operator-read (ADR 0037): the Runtime's knowledge view reads the job
+    // list, the summary and single jobs with a transaction token. Off by
+    // default; every other request reaches `authMiddleware` unchanged.
+    const operatorReadJobsAuth = createOperatorReadJobsAuth({
+      enabled: config.operatorReadEnabled,
+      ...(config.operatorReadEnabled && config.transactionJwksUri !== null
+        ? {
+            verifyOptions: {
+              jwks: createRemoteJWKSet(new URL(config.transactionJwksUri)),
+              issuer: config.transactionIssuer,
+              audience: config.transactionAudience,
+              clockToleranceSeconds: config.transactionClockToleranceSeconds,
+              maxTtlSeconds: config.transactionMaxTtlSeconds,
+              requireBinding: config.transactionRequireBinding,
+              dpopReplayCache,
+            },
+          }
+        : {}),
+      authMiddleware,
+      withRequestScope,
+      tenantIsolationEnabled: config.tenantIsolationEnabled,
+      defaultTenantId: config.defaultTenantId,
+    });
     app.use(
       "/v2/jobs",
       rateLimiter.middleware,
-      authMiddleware,
+      // codeql[js/missing-rate-limiting] rateLimiter.middleware guards this route
+      operatorReadJobsAuth,
       requireJobScope,
       jobsRouter,
     );
@@ -1392,7 +1479,7 @@ export function createApp(
   }
 
   // ── v2 sources and on-demand render for the console ───────────────────────
-  // The "Neuer Job" tab uploads a source (resumable chunks or a source_url pull)
+  // The "Advanced ingest" tab uploads a source (resumable chunks or a source_url pull)
   // through the same upload router as `/v2/uploads`; every method there writes
   // or advances a session, so all of them pass the CSRF guard and require an
   // operator with the ingest scope. The page preview in the Jobs tab renders

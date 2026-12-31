@@ -6,11 +6,13 @@
 > **Draft mapping. Not legal advice. Clause references must be verified against the official text
 > before use.**
 >
-> Every row in the *Reference* column of the framework files in this directory is `TODO(human)`, on
-> purpose. The requirement topics below are paraphrases written for orientation, not quotations,
-> and they carry no clause or article number, because a mapping that cites a number nobody checked
-> is worse than no mapping. Whoever uses these files in an audit, a tender or a gap analysis fills
-> the reference column from the standard text they hold — or deletes the row. Three files are the
+> The *Reference* column of the framework files in this directory carries a clause reference only
+> where the row's topic maps to exactly one provision without interpretation. Each such reference
+> is marked *unverified*: nobody has checked it against the official text yet. Every other row keeps
+> `TODO(human)`, on purpose, because a mapping that cites a number nobody can defend is worse than
+> no mapping. The requirement topics are paraphrases written for orientation, not quotations.
+> Whoever uses these files in an audit, a tender or a gap analysis verifies the filled references
+> and fills the rest from the standard text they hold — or deletes the row. Three files are the
 > deliberate exception: the two OWASP files, whose category ids (`LLM01`–`LLM10`, `ASI01`–`ASI10`)
 > are exact and quotable from the published catalogues, and
 > [nist-ai-rmf.md](nist-ai-rmf.md), whose subcategory ids (`GOVERN_1.1`, `MEASURE_2.8`, …) are
@@ -30,7 +32,7 @@ compliance document into two halves with different epistemic status:
 | Half | Source of truth | Status here |
 | --- | --- | --- |
 | *"What does ATF do?"* — the control, the setting, the endpoint, the metric | the code and the generated documentation | stated, and checkable by anyone with the checkout |
-| *"What does the framework require, and where?"* — topic, clause, wording | the standard, directive or regulation, which an auditor and an operator hold and this repository does not | paraphrased topic headings, reference left as `TODO(human)` |
+| *"What does the framework require, and where?"* — topic, clause, wording | the standard, directive or regulation, which an auditor and an operator hold and this repository does not | paraphrased topic headings; a reference only where the topic maps to one provision without interpretation, marked unverified, otherwise `TODO(human)` |
 
 The columns are deliberately separated so nobody mistakes a confident middle column for a verified
 right column.
@@ -61,11 +63,11 @@ Each file uses the same shape:
 
 | Column | Content | Provenance |
 | --- | --- | --- |
-| **Requirement topic** | what the framework asks for, as a topic heading | paraphrase — no clause number, see *Reference* |
+| **Requirement topic** | what the framework asks for, as a topic heading | paraphrase, not a quotation; the clause, where known, is in *Reference* |
 | **ATF control** | the implemented capability that serves the topic | [CAPABILITIES.md](../CAPABILITIES.md), linked to the section |
 | **Configuration** | the settings that turn the control on or make it binding | [CONFIGURATION.md](../CONFIGURATION.md) |
 | **Evidence** | endpoint, artefact or metric an auditor can be handed | the three files named above |
-| **Reference** | the framework clause behind the topic | `TODO(human)` in every row |
+| **Reference** | the framework clause behind the topic | a single provision marked `— unverified` where the topic maps to it without interpretation, otherwise `TODO(human)` |
 
 The constraints below apply to every framework file above (the OWASP and NIST AI RMF mappings
 follow the same honesty rules, and state their gaps in a *Restrisiko* / gap section instead of a
@@ -140,5 +142,7 @@ name a person, or file a report. Every "gap" in these files is an instance of th
 - Settings are written as `UPPER_SNAKE_CASE` as in the reference; metrics carry their service
   prefix (`aiperator_*`, `mcpgate_*`, `vectorsearch_*`, `extract_*`).
 - `—` means the topic has no ATF-side contribution worth naming, not that nothing exists.
-- Framework names are written the way their own documents write them. The 2023/… and 2022/…
-  directive and regulation numbers are omitted for the same reason clause numbers are.
+- Framework names are written the way their own documents write them. Filled references follow
+  each framework's own numbering: `Art. 21(2)(b)` for NIS2, DORA and the CRA (CRA annex points as
+  `Annex I, Part I(2)(a)`), `Clause 9.2` for ISO/IEC 42001 main clauses (never Annex A), and a
+  domain identifier such as `C5:2020 IDM` for BSI C5 (never a criterion number).

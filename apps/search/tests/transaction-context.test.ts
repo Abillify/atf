@@ -269,6 +269,12 @@ describe("Agent Transaction Fabric v1", () => {
     const now = Math.floor(Date.now() / 1000);
     await expectCode(verifyTransactionToken(await token({ ...base(now), aud: "other" }), config, principal), "TRANSACTION_TOKEN_INVALID");
   });
+  it("refuses an operator-read envelope as a transaction token (ADR 0037)", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const denied = verifyTransactionToken(await token({ ...base(now), purpose: "operator-read" }), config, principal);
+    await expectCode(denied, "TRANSACTION_PURPOSE_DENIED");
+    await expect(denied).rejects.toMatchObject({ status: 403, body: { category: "authorization" } });
+  });
   it("fails closed on principal identity mismatch", async () => {
     const now = Math.floor(Date.now() / 1000);
     await expectCode(verifyTransactionToken(await token({ ...base(now), userId: "mallory" }), config, principal), "TRANSACTION_IDENTITY_MISMATCH");

@@ -67,39 +67,75 @@ fn entry(key: &str) -> Result<Entry, String> {
     Entry::new(SERVICE, key).map_err(|error| format!("keychain entry fehlgeschlagen: {error}"))
 }
 
+/// Secret store behind the bridge's get/set/delete operations. Errors are the
+/// store's error text; `handle` matches on it unchanged.
+trait SecretBackend: Send + Sync {
+    fn get(&self, key: &str) -> Result<String, String>;
+    fn set(&self, key: &str, value: &str) -> Result<(), String>;
+    fn delete(&self, key: &str) -> Result<(), String>;
+}
+
+/// A missing key is an empty success, not an error. keyring 4 reports its
+/// `NoEntry` error as "No matching credential found"; older stores and some
+/// platform backends say "no password".
+fn is_missing_key(error: &str) -> bool {
+    let error = error.to_lowercase();
+    error.contains("no matching credential") || error.contains("no password")
+}
+/// The OS keychain via the `keyring` crate.
+struct KeyringBackend;
+
+impl SecretBackend for KeyringBackend {
+    fn get(&self, key: &str) -> Result<String, String> {
+        entry(key).and_then(|item| item.get_password().map_err(|error| error.to_string()))
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        entry(key).and_then(|item| item.set_password(value).map_err(|error| error.to_string()))
+    }
+
+    fn delete(&self, key: &str) -> Result<(), String> {
+        entry(key).and_then(|item| item.delete_credential().map_err(|error| error.to_string()))
+    }
+}
+
 pub struct BridgeHost {
     loopback: Mutex<Option<LoopbackListener>>,
+    backend: Box<dyn SecretBackend>,
 }
 
 impl Default for BridgeHost {
     fn default() -> Self {
         Self {
             loopback: Mutex::new(None),
+            backend: Box::new(KeyringBackend),
         }
     }
 }
 
 impl BridgeHost {
+    #[cfg(test)]
+    fn with_backend(backend: Box<dyn SecretBackend>) -> Self {
+        Self {
+            loopback: Mutex::new(None),
+            backend,
+        }
+    }
+
     pub fn handle(&self, request: BridgeRequest) -> BridgeResponse {
         match request {
-            BridgeRequest::Get { id, key } => match entry(&key)
-                .and_then(|item| item.get_password().map_err(|error| error.to_string()))
-            {
+            BridgeRequest::Get { id, key } => match self.backend.get(&key) {
                 Ok(value) => ok(id, Some(value)),
-                Err(error) if error.to_lowercase().contains("no password") => ok(id, None),
+                Err(error) if is_missing_key(&error) => ok(id, None),
                 Err(error_text) => error(id, error_text),
             },
-            BridgeRequest::Set { id, key, value } => match entry(&key)
-                .and_then(|item| item.set_password(&value).map_err(|error| error.to_string()))
-            {
+            BridgeRequest::Set { id, key, value } => match self.backend.set(&key, &value) {
                 Ok(()) => ok(id, None),
                 Err(error_text) => error(id, error_text),
             },
-            BridgeRequest::Delete { id, key } => match entry(&key)
-                .and_then(|item| item.delete_credential().map_err(|error| error.to_string()))
-            {
+            BridgeRequest::Delete { id, key } => match self.backend.delete(&key) {
                 Ok(()) => ok(id, None),
-                Err(error) if error.to_lowercase().contains("no password") => ok(id, None),
+                Err(error) if is_missing_key(&error) => ok(id, None),
                 Err(error_text) => error(id, error_text),
             },
             BridgeRequest::LoopbackOpen { id } => match LoopbackListener::bind()
@@ -148,11 +184,154 @@ impl BridgeHost {
 
 #[cfg(test)]
 mod tests {
-    use super::{BridgeHost, BridgeResponse};
+    use super::{BridgeHost, BridgeResponse, SecretBackend};
+    use std::collections::HashMap;
     use std::io::Write;
     use std::net::TcpStream;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::thread;
+
+    /// In-memory secret store. A missing key fails with `missing_error`, so a
+    /// test chooses which store error text `handle` has to classify.
+    struct MemoryBackend {
+        secrets: Mutex<HashMap<String, String>>,
+        missing_error: String,
+    }
+
+    impl MemoryBackend {
+        fn host(missing_error: &str) -> BridgeHost {
+            BridgeHost::with_backend(Box::new(Self {
+                secrets: Mutex::new(HashMap::new()),
+                missing_error: missing_error.to_string(),
+            }))
+        }
+    }
+
+    impl SecretBackend for MemoryBackend {
+        fn get(&self, key: &str) -> Result<String, String> {
+            self.secrets
+                .lock()
+                .unwrap()
+                .get(key)
+                .cloned()
+                .ok_or_else(|| self.missing_error.clone())
+        }
+
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+            self.secrets
+                .lock()
+                .unwrap()
+                .insert(key.to_string(), value.to_string());
+            Ok(())
+        }
+
+        fn delete(&self, key: &str) -> Result<(), String> {
+            self.secrets
+                .lock()
+                .unwrap()
+                .remove(key)
+                .map(|_| ())
+                .ok_or_else(|| self.missing_error.clone())
+        }
+    }
+
+    fn call_on(host: &BridgeHost, line: &str) -> BridgeResponse {
+        serde_json::from_str(&host.handle_line(line).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn set_then_get_returns_the_stored_value() {
+        let host = MemoryBackend::host("No password found");
+        let set = call_on(
+            &host,
+            r#"{"id":1,"op":"set","key":"token","value":"s3cret"}"#,
+        );
+        assert!(set.ok);
+        assert_eq!(set.value, None);
+        let got = call_on(&host, r#"{"id":2,"op":"get","key":"token"}"#);
+        assert!(got.ok);
+        assert_eq!(got.id, 2);
+        assert_eq!(got.value.as_deref(), Some("s3cret"));
+        let deleted = call_on(&host, r#"{"id":3,"op":"delete","key":"token"}"#);
+        assert!(deleted.ok);
+        let after = call_on(&host, r#"{"id":4,"op":"get","key":"token"}"#);
+        assert!(after.ok);
+        assert_eq!(after.value, None);
+    }
+
+    #[test]
+    fn a_missing_key_reported_as_no_password_is_an_empty_success() {
+        let host = MemoryBackend::host("No Password found for this entry");
+        let got = call_on(&host, r#"{"id":5,"op":"get","key":"absent"}"#);
+        assert!(got.ok);
+        assert_eq!(got.value, None);
+        assert_eq!(got.error, None);
+        let deleted = call_on(&host, r#"{"id":6,"op":"delete","key":"absent"}"#);
+        assert!(deleted.ok);
+        assert_eq!(deleted.error, None);
+    }
+
+    #[test]
+    fn a_missing_key_reported_by_keyring_4_is_an_empty_success() {
+        let host = MemoryBackend::host("No matching credential found");
+        let got = call_on(&host, r#"{"id":5,"op":"get","key":"absent"}"#);
+        assert!(got.ok);
+        assert_eq!(got.value, None);
+        assert_eq!(got.error, None);
+        let deleted = call_on(&host, r#"{"id":6,"op":"delete","key":"absent"}"#);
+        assert!(deleted.ok);
+        assert_eq!(deleted.error, None);
+    }
+    #[test]
+    fn any_other_store_error_is_forwarded() {
+        let host = MemoryBackend::host("platform store locked");
+        let got = call_on(&host, r#"{"id":7,"op":"get","key":"absent"}"#);
+        assert!(!got.ok);
+        assert_eq!(got.value, None);
+        assert_eq!(got.error.as_deref(), Some("platform store locked"));
+        let deleted = call_on(&host, r#"{"id":8,"op":"delete","key":"absent"}"#);
+        assert!(!deleted.ok);
+        assert_eq!(deleted.error.as_deref(), Some("platform store locked"));
+    }
+
+    #[test]
+    fn responses_omit_absent_fields() {
+        let host = MemoryBackend::host("No password found");
+        assert_eq!(
+            host.handle_line(r#"{"id":9,"op":"set","key":"k","value":"v"}"#)
+                .unwrap(),
+            r#"{"id":9,"ok":true}"#
+        );
+        assert_eq!(
+            host.handle_line(r#"{"id":10,"op":"get","key":"k"}"#)
+                .unwrap(),
+            r#"{"id":10,"ok":true,"value":"v"}"#
+        );
+        let failing = MemoryBackend::host("denied");
+        assert_eq!(
+            failing
+                .handle_line(r#"{"id":11,"op":"get","key":"k"}"#)
+                .unwrap(),
+            r#"{"id":11,"ok":false,"error":"denied"}"#
+        );
+    }
+
+    #[test]
+    fn invalid_lines_are_rejected() {
+        let host = MemoryBackend::host("No password found");
+        for line in [
+            "not-json",
+            r#"{"id":1,"op":"rename","key":"k"}"#,
+            r#"{"id":1,"op":"set","key":"k"}"#,
+            r#"{"op":"get","key":"k"}"#,
+        ] {
+            assert_eq!(
+                host.handle_line(line).unwrap_err(),
+                "ungueltige Bridge-Anfrage",
+                "line: {line}"
+            );
+        }
+    }
 
     fn call(line: &str) -> BridgeResponse {
         let host = BridgeHost::default();

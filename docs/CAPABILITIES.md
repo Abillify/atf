@@ -1646,6 +1646,14 @@ Control is a Next.js application for operating the platform.
 - Tenant, key, and budget administration.
 - Compliance dossier and DSAR handling.
 - Assistants and skill registry administration.
+- Read-only knowledge view (ADR 0037): Runtime's `GET /monitoring/knowledge/*` routes proxy
+  collection, document, folder, summary and statistics metadata from Search and the job list,
+  queue summary and single jobs from Extract. The boundary: metadata only, no document content
+  and no figure crops, no writes, one tenant per read (a verified tenant claim wins, otherwise
+  `tenant_id` is required), permission `knowledge:read` (operator and admin), and every
+  successful read audited as `knowledge.read`. Search and Extract accept the Runtime's
+  `operator-read` transaction token only with `OPERATOR_READ_ENABLED=true` and only on those
+  read endpoints. Control shows the view on the page `/knowledge` (area Connections).
 
 Control talks to Runtime over the documented HTTP API only; it holds no private
 configuration and imports no Runtime source directly.

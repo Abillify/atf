@@ -112,7 +112,7 @@ export const COMMON_CONFIG_FIELDS: ConfigField[] = [
     label: "Tools requiring approval",
     description:
       "Tool refs or patterns (`server/tool`, `server/*`, bare name, or a `*` glob such as `erp/update_*`) that must be approved by a human before this node may call them. The call pauses, an approval request appears in Approvals / the client stream, and it is denied automatically when nobody answers in time (fail-closed). Each entry may also be an object `{ tool, approval }` naming WHO approves: `approvers: \"self\"` (the requester may confirm), `\"other\"` (one principal besides the requester) or `{ min: n }` (n distinct approvers, 2–5), with an optional `scope` an approver must hold. When several declarations match (this list, the global tool list, a tool-authorization rule, the service default `APPROVAL_REQUIRE_DIFFERENT_APPROVER`), the strictest wins and all scopes are required together (ADR 0060). Applies to `llm` agent loops and `tool` nodes; an MCP server that asks for approval of the same call itself gets the local decision relayed once (`APPROVAL_RELAY_LOCAL_DECISION`).",
-    example: ["taiga/task_create", { tool: "parking/settle", approval: { approvers: { min: 2 }, scope: "payments" } }],
+    example: ["tickets/task_create", { tool: "parking/settle", approval: { approvers: { min: 2 }, scope: "payments" } }],
   },
   {
     key: "progress",
@@ -167,7 +167,7 @@ const TOOL_CONTEXT_FIELD: ConfigField = {
   example: {
     server: "vectorsearch",
     tool: "retrieve_evidence",
-    pre: { match: ["taiga/task_create"], queryTemplate: "{{query}}", required: true },
+    pre: { match: ["tickets/task_create"], queryTemplate: "{{query}}", required: true },
   },
 };
 
@@ -1266,12 +1266,12 @@ const TOOL: NodeTypeDoc = {
   examples: [
     {
       title: "Read a ticket by the id a transform extracted",
-      yaml: `- id: taiga-ticket-live
+      yaml: `- id: ticket-live
   type: tool
-  tools: [taiga/userstory_detail]
+  tools: [tickets/story_detail]
   config:
     toolArgs:
-      taiga/userstory_detail: { ref: "{{classification.ticketId}}" }
+      tickets/story_detail: { ref: "{{classification.ticketId}}" }
     injectResultContext: true`,
     },
   ],
@@ -1325,7 +1325,7 @@ const ROUTER: NodeTypeDoc = {
     },
   ],
   notes: [
-    "Hyphenated node ids can't be referenced in edge expressions (they work in templates). Use ids with underscores for classifiers you route on.",
+    "In edge expressions, reference a hyphenated node id with a string index: `node['refine-client'].classification.intent`. The dot form `node.refine-client` reads as a subtraction and is rejected by the validator.",
   ],
 };
 
@@ -2056,7 +2056,7 @@ const TRANSFORM: NodeTypeDoc = {
       kind: "json",
       label: "Lookup rules",
       description: "`[{ from, lookup: { <value>: { field: value } }, default? }]` (max 50). Without `default`, every field used anywhere in `lookup` is set to \"\" on a miss.",
-      example: [{ from: "client", lookup: { mueller: { clientTaiga: "mueller-gmbh" } }, default: { clientTaiga: "" } }],
+      example: [{ from: "client", lookup: { acme: { clientTickets: "acme" } }, default: { clientTickets: "" } }],
     },
     {
       key: "extract",

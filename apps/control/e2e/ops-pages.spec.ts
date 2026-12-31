@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * E2E: Operations pages — Studio, Approvals, Autopilot, Canary, Tenants.
+ * E2E: Operations pages — Studio, Approvals, Autopilot, Canary, Tenants,
+ * Agents, Knowledge base.
  *
  * Req 9.10: Control ships end-to-end coverage for its five core operator
  * surfaces. The backend is fully mocked (mock-backend helper) so the specs
@@ -311,5 +312,36 @@ test.describe("Agents", () => {
     await page.goto("/agents/behaviour");
     await expect(page).toHaveURL(/\/agents\?tab=behaviour$/);
     await expect(page.getByRole("tab", { name: "Behaviour" })).toHaveAttribute("aria-selected", "true");
+  });
+});
+// ---------------------------------------------------------------------------
+// Knowledge base (read-only, ADR 0037)
+// ---------------------------------------------------------------------------
+test.describe("Knowledge base", () => {
+  test.beforeEach(async ({ page }) => {
+    await mockBackend(page);
+    await setTestToken(page);
+  });
+  test("lists collections, documents and jobs through the Runtime only", async ({ page }) => {
+    const knowledgeReads: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.includes("/monitoring/knowledge/")) knowledgeReads.push(url.pathname + url.search);
+    });
+    await page.goto("/knowledge");
+    await expect(page.getByRole("heading", { name: "Knowledge base", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Show the documents of handbook" }).click();
+    await expect(page.getByRole("tab", { name: "Documents" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("How the team works.")).toBeVisible();
+    await page.getByRole("tab", { name: "Extraction jobs" }).click();
+    await page.getByRole("button", { name: "Show the job for handbook.pdf" }).click();
+    const details = page.getByRole("region", { name: "Job details" });
+    await expect(details).toContainText("3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b");
+    await expect(details).toContainText("4 of 12 done, 0 failed");
+    await page.getByRole("tab", { name: "Statistics" }).click();
+    await expect(page.getByText("Recent ingests")).toBeVisible();
+    expect(knowledgeReads.some((r) => r.includes("/monitoring/knowledge/documents?collection=handbook"))).toBe(true);
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations.map((v) => v.id)).toEqual([]);
   });
 });

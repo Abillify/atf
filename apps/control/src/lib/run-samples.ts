@@ -126,22 +126,47 @@ export async function fetchRunTrace(executionId: string, token: string | undefin
 /** Whether a run came from the Studio's test runner. */
 export const isStudioRun = (flowId: string | null): boolean => flowId?.includes("@studio-") ?? false;
 
-const storageKey = (flowId: string): string => `studio.pinnedRun.${flowId}`;
-
-export function loadPinnedRun(flowId: string): PinnedRun | null {
+const STORAGE_PREFIX = "studio.pinnedRun.";
+const storageKey = (flowId: string): string => `${STORAGE_PREFIX}${flowId}`;
+/**
+ * Pinned runs hold prompts and answers, which can carry personal data. They
+ * live in sessionStorage (gone when the tab closes), not localStorage; pins an
+ * older Control left in localStorage are removed on first use.
+ */
+let legacyCleared = false;
+function clearLegacyPins(): void {
+  if (legacyCleared) return;
+  legacyCleared = true;
   try {
-    const raw = localStorage.getItem(storageKey(flowId));
+    const stale: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(STORAGE_PREFIX)) stale.push(key);
+    }
+    for (const key of stale) localStorage.removeItem(key);
+  } catch {
+    // Storage unavailable: nothing to clean up.
+  }
+}
+export function loadPinnedRun(flowId: string): PinnedRun | null {
+  clearLegacyPins();
+  try {
+    const raw = sessionStorage.getItem(storageKey(flowId));
     return raw ? (JSON.parse(raw) as PinnedRun) : null;
   } catch {
     return null;
   }
 }
-
 export function savePinnedRun(flowId: string, run: PinnedRun | null): void {
+  clearLegacyPins();
   try {
-    if (run) localStorage.setItem(storageKey(flowId), JSON.stringify(run));
-    else localStorage.removeItem(storageKey(flowId));
+    if (run) sessionStorage.setItem(storageKey(flowId), JSON.stringify(run));
+    else sessionStorage.removeItem(storageKey(flowId));
   } catch {
-    // Storage unavailable (private mode, quota): the pin lasts for this session only.
+    // Storage unavailable (private mode, quota): the pin lasts for this page only.
   }
+}
+/** Test hook: re-arm the one-time legacy cleanup. */
+export function resetPinnedRunCleanupForTests(): void {
+  legacyCleared = false;
 }

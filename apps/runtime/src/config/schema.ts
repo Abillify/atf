@@ -923,6 +923,31 @@ export interface AppConfig {
    * (`CITATION_CHECK_TOKEN`, optional).
    */
   citationCheckToken?: string;
+  /**
+   * Base URL of the Search service for the read-only knowledge view
+   * (`KNOWLEDGE_SEARCH_URL`, optional, ADR 0037). The collection, document,
+   * summary and statistics routes under `GET /monitoring/knowledge/*` answer
+   * 503 without it.
+   */
+  knowledgeSearchUrl?: string;
+  /**
+   * Base URL of the Extract service for the read-only knowledge view
+   * (`KNOWLEDGE_EXTRACT_URL`, optional, ADR 0037). The job routes under
+   * `GET /monitoring/knowledge/jobs` answer 503 without it.
+   */
+  knowledgeExtractUrl?: string;
+  /**
+   * Transaction-token audience of the knowledge reads to Search
+   * (`KNOWLEDGE_SEARCH_AUDIENCE`, default `vectorsearch`); must equal
+   * Search's `TRANSACTION_AUDIENCE`.
+   */
+  knowledgeSearchAudience?: string;
+  /**
+   * Transaction-token audience of the knowledge reads to Extract
+   * (`KNOWLEDGE_EXTRACT_AUDIENCE`, default `extract`); must equal
+   * Extract's `TRANSACTION_AUDIENCE`.
+   */
+  knowledgeExtractAudience?: string;
   optimizerEnabled?: boolean;
   optimizerGeneratorModel?: LlmConfig;
   optimizerJudgeModel?: LlmConfig;
@@ -3210,6 +3235,10 @@ export const EnvSchema = z.object({
     .transform((raw): boolean => raw === "true" || raw === "1"),
   CITATION_CHECK_URL: z.string().url().optional(),
   CITATION_CHECK_TOKEN: z.string().min(1).optional(),
+  KNOWLEDGE_SEARCH_URL: z.string().url().optional(),
+  KNOWLEDGE_EXTRACT_URL: z.string().url().optional(),
+  KNOWLEDGE_SEARCH_AUDIENCE: z.string().min(1).default("vectorsearch"),
+  KNOWLEDGE_EXTRACT_AUDIENCE: z.string().min(1).default("extract"),
   FLOW_EDITOR_ENABLED: z
     .string()
     .optional()

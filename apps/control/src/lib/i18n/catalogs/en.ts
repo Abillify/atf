@@ -84,6 +84,8 @@ export const en = {
   "nav.posture.hint": "Which controls are active right now",
   "nav.citationImpact": "Citation impact",
   "nav.citationImpact.hint": "Answers whose cited sources changed",
+  "nav.knowledge": "Knowledge base",
+  "nav.knowledge.hint": "Collections, documents and extraction jobs of one tenant, read-only",
   "nav.mcp": "MCP & services",
   "nav.mcp.hint": "MCP servers, their tools, and service interfaces",
   "nav.services": "Services",

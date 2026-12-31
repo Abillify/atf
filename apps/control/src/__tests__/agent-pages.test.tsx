@@ -9,6 +9,7 @@ import AgentsPage from "../app/(dashboard)/agents/page";
 import AgentSessionsPage from "../app/(dashboard)/agents/sessions/page";
 import AuditPage from "../app/(dashboard)/audit/page";
 import FailuresPage from "../app/(dashboard)/failures/page";
+import KnowledgePage from "../app/(dashboard)/knowledge/page";
 import { ConfirmProvider, ToastProvider } from "../lib/ui";
 import type { AgentView } from "../types/agents";
 
@@ -192,5 +193,18 @@ describe("/audit", () => {
     await waitFor(() => expect(calls).toContain("GET /monitoring/audit?action=flows.&limit=100"));
     fireEvent.click(screen.getByRole("button", { name: "Verify chain" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("broken at entry 3 (hash_mismatch)");
+  });
+});
+describe("/knowledge", () => {
+  test("is not requested without the operator role", () => {
+    auth.role = "viewer";
+    show(<KnowledgePage />);
+    expect(screen.getByText(/only visible to operators and administrators/)).toBeInTheDocument();
+    expect(calls).toEqual([]);
+  });
+  test("an operator gets the knowledge view", () => {
+    auth.role = "operator";
+    show(<KnowledgePage />);
+    expect(screen.queryByText(/only visible to operators and administrators/)).not.toBeInTheDocument();
   });
 });

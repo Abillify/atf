@@ -918,13 +918,33 @@ describe("authentication boundaries", () => {
     expect(response.text).toContain("ATF Extract");
   });
 
+  it("serves the UI under a nonce CSP that covers every script element", async () => {
+    const response = await request(await app()).get("/");
+    const csp = String(response.headers["content-security-policy"]);
+    const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1];
+    expect(nonce).toBeDefined();
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(response.headers["x-frame-options"]).toBe("DENY");
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+    const scripts = response.text.match(/<script[^>]*>/gi) ?? [];
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const tag of scripts) expect(tag).toContain(`nonce="${nonce}"`);
+  });
+
+  it("sends the base security headers on API responses", async () => {
+    const response = await request(await app()).get("/health");
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+    expect(String(response.headers["content-security-policy"])).toContain("frame-ancestors 'none'");
+  });
+
   it("shows a login page instead of the UI when a monitor token is set", async () => {
     const response = await request(
       await app({ ...tokenEnv, MONITOR_TOKEN: token }),
     ).get("/");
     expect(response.status).toBe(200);
-    expect(response.text).toContain("Anmelden");
-    expect(response.text).not.toContain("Dokument konvertieren");
+    expect(response.text).toContain("Sign in");
+    expect(response.text).toContain('<html lang="en">');
+    expect(response.text).not.toContain("Convert documents");
   });
 });
 

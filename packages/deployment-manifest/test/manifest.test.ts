@@ -65,6 +65,14 @@ describe("manifestSchema", () => {
 });
 
 describe("validateManifest", () => {
+  test("an enabled knowledge view needs the transaction key and all three URLs", () => {
+    const manifest = manifestSchema.parse(minimal({ knowledgeView: { enabled: true } }));
+    const issue = validateManifest(manifest).find((i) => i.path === "knowledgeView");
+    expect(issue?.message).toBe(
+      "knowledgeView.enabled requires keys.transaction, services.runtime.url, services.search.url, services.extract.url",
+    );
+    expect(manifestSchema.parse(minimal({})).knowledgeView.enabled).toBe(false);
+  });
   test("multi-tenancy with an RLS-disabling override is an issue", () => {
     const manifest = manifestSchema.parse(
       minimal({

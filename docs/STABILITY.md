@@ -107,6 +107,9 @@ The last column says what each feature is planned to be in 1.0.0, see [Plan for 
 | Compound and attribution-steered field search | `compound: { maxFields }`, `targetFromAttribution: true` on an optimizer run (with `fieldSearch`) | 0.40 | preview |
 | Release-gated canary registration | the release gate before every canary, `EVIDENCE_SIGNING_KEY`, `flows/bench/<flowId>.bench.yaml`, the `receiptId` field of a `canary.yaml` deployment, the `optimizer_recommendation` alert (ADR 0012, amendment) | 0.40 | stable |
 | Reference evidence pack | `bun run reference:pack`, the `atf.reference-pack/1` manifest, `atf-verify --reference-pack` (ADR 0074) | 0.40 | preview |
+| Verifiable answer seal | `@atf/answer-seal`, `<atf-answer-seal>`, the seal in the Control receipt panel ([ANSWER-SEAL.md](ANSWER-SEAL.md)) | 0.48 | preview |
+| Guided installation | `bun run atf-init` and the files it writes | 0.48 | preview |
+| Compound splitting at ingest | `FTS_COMPOUND_SPLIT=index` | 0.48 | preview |
 
 ### How a feature leaves this list
 
@@ -134,7 +137,7 @@ for.
 
 ### Plan for 1.0
 
-Decided in December 2026, at 0.46. The 52 features above fall into two groups. All of them stay
+Decided in December 2026, at 0.46. The 52 features listed when this was decided fall into two groups (rows added since 0.48 are preview). All of them stay
 experimental until 1.0.0. "Since" in the table is the minor release in which the feature joined
 this list.
 
@@ -164,7 +167,9 @@ feature whose open point is not closed when the release candidate is cut ships a
 
 #### Preview
 
-All 45 other rows. No known deployment runs them, so there is no evidence to make them stable.
+All 45 other rows. None of them has evidence from a reference-deployment pack yet
+([ADR 0074](adr/0074-a-reference-deployment-and-its-evidence-pack.md)), which is how
+criteria 1 and 3 are proven, so none can be made stable now.
 These come first, because they carry what ATF promises about security and evidence. They should run
 in the reference deployment ([ADR 0074](adr/0074-a-reference-deployment-and-its-evidence-pack.md))
 during the release-candidate phase and can become stable in a later minor release:
@@ -176,7 +181,7 @@ during the release-candidate phase and can become stable in a later minor releas
 5. Post-quantum signature of the evidence artefacts.
 6. OSCAL export and continuous control monitoring.
 
-No feature is removed for 1.0.0. Four were considered, because no known deployment uses them and
+No feature is removed for 1.0.0. Four were considered, because no evidence pack covers them and
 [BENCHMARKS.md](BENCHMARKS.md) has no number for them: the model cascade, the LLM query decomposition,
 the SharePoint source of the Outpost and visual page retrieval. They stay as preview and are looked
 at again in the first yearly review.
@@ -195,7 +200,7 @@ do.
 The support window for security fixes is narrower than this contract and is
 defined in [SECURITY.md](../SECURITY.md) under
 [ADR 0062](adr/0062-support-period-and-vulnerability-handling.md): before 1.0
-the last two minor releases, 90 days each; from 1.0 a product support period of
+every minor release for 90 days from its release date; from 1.0 a product support period of
 at least five years from the date of purchase, fulfilled by the latest release.
 The upgrade promise behind that model —
 moving to the newest release is free and gated against unannounced breakage

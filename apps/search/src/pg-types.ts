@@ -143,6 +143,8 @@ export interface PostgresClientConfig {
    * without splitting. Default false.
    */
   ftsCompoundSplit?: boolean;
+  /** FTS_COMPOUND_SPLIT=index: also write compound parts into ts_search at ingest. */
+  ftsCompoundIndex?: boolean;
   /** Interval in ms for flushing buffered stats to the database. Default: 30 000. */
   statsFlushIntervalMs?: number;
   /**
@@ -624,6 +626,8 @@ export interface CollectionInfo {
   allowedUsers: string[];
   /** Collection-level ACL: groups allowed to access it (empty = public). */
   allowedGroups: string[];
+  /** Set when the counts could not be read; `totalDocs`/`totalChunks` are then 0 placeholders. */
+  countsUnavailable?: true;
 }
 
 /** Aggregate counts for a collection, optionally scoped to a folder prefix. */
@@ -1152,6 +1156,8 @@ export interface PostgresClient {
       quantization?: "none" | "binary";
       embeddingModel?: string;
       embeddingModelRevision?: string;
+      allowedUsers?: string[];
+      allowedGroups?: string[];
     },
   ): Promise<PostgresResponse<void>>;
 

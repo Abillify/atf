@@ -104,8 +104,10 @@ and `deploy/examples/gate/config.yaml` for the shape.
 ## Control
 
 Control talks to Runtime over HTTP/SSE; same-origin relative URLs are the production
-default and the reverse proxy provides the routing. For a server-held session, set
-`CONTROL_SESSION_MODE=bff` together with `CONTROL_SESSION_SECRET` (≥ 32 characters).
+default and the reverse proxy provides the routing. With `ATF_PROFILE=production` the session
+is server-held (`CONTROL_SESSION_MODE=bff`, the default there since 0.48) and needs
+`CONTROL_SESSION_SECRET` (≥ 32 characters); `CONTROL_SESSION_MODE=token` is the explicit
+opt-in for a browser-held token.
 
 | Variable | Purpose | Example |
 | --- | --- | --- |

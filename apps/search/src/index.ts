@@ -11,6 +11,10 @@ import express, {
 } from "express";
 import { pino } from "pino";
 import {
+  applyScriptNonce,
+  baseSecurityHeaders,
+  createCspNonce,
+  htmlPageSecurityHeaders,
   pinoLogRedaction,
   profileShadowWarning,
   resolveOperationalProfile,
@@ -48,7 +52,7 @@ import {
   createUiPrincipalMiddleware,
 } from "./ui-auth.js";
 import { checkProductionReadiness } from "./prod-gate.js";
-import { createRequireIdentityMiddleware } from "./request-principal.js";
+import { createRequireIdentityMiddleware, getPrincipal } from "./request-principal.js";
 import { createAuthorizationMiddleware } from "./access-scope.js";
 import { parseMetadataHeader } from "./metadata.js";
 import {
@@ -98,6 +102,7 @@ import { createCitationsCheckHandler } from "./handlers/citations-check-v2.js";
 import { createRevisionStore } from "./revision-store.js";
 import { createRevisionTtlCleaner } from "./revision-ttl-cleaner.js";
 import { createBatchWorker } from "./batch-worker.js";
+import { createFtsLexiconCache } from "./fts-lexicon-cache.js";
 import { createInjectionClassifierClient } from "./injection-classifier-client.js";
 import { createTokenCounter } from "./token-counter.js";
 import { Pool as PgPool, type PoolClient } from "pg";
@@ -126,6 +131,7 @@ import { createMcpHandlers, createMcp2026Handlers } from "./handlers/mcp.js";
 import { createEvidenceJwksHandler } from "./handlers/evidence-jwks.js";
 import { parseEvidenceSigningKey } from "./evidence-signing.js";
 import { createQueryHandlers } from "./handlers/query.js";
+import { createOperatorReadAuth } from "./operator-read-auth.js";
 import {
   createV2AssetHandlers,
   V2_ASSET_MIME_TYPES,
@@ -175,6 +181,13 @@ interface PrebuiltBreakers {
   injectionClassifierBreaker?: CircuitBreaker | null;
 }
 
+/** Origin the caller used; `X-Forwarded-*` counts only behind a trusted proxy. */
+function requestOrigin(req: Request, trustProxy: boolean): string {
+  const forwarded = (name: string): string | undefined =>
+    trustProxy ? req.get(name)?.split(",")[0]?.trim() || undefined : undefined;
+  return `${forwarded("x-forwarded-proto") ?? req.protocol}://${forwarded("x-forwarded-host") ?? req.host}`;
+}
+
 /**
  * Resolve the public base URL for OpenAPI spec generation.
  *
@@ -213,6 +226,12 @@ export function createApp(
   } | null;
 } {
   const app = express();
+  // Response security headers on every route (nosniff, no framing, no referrer);
+  // the HTML pages replace the CSP with a nonce policy below.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    for (const [name, value] of Object.entries(baseSecurityHeaders())) res.setHeader(name, value);
+    next();
+  });
 
   const logger = withMaskedChildBindings(pino({ level: config.logLevel, base: { pid: process.pid }, ...pinoLogRedaction() }));
   const httpMetrics = new HttpMetrics();
@@ -283,13 +302,14 @@ export function createApp(
   // the request scope so transaction-token verification can check a `cnf.jkt`
   // binding against it (RFC 9449 §4.3). Forwarded DPoP headers from untrusted
   // proxies fail the signature check anyway — only the holder of the bound key
-  // can sign a proof for a different URI.
+  // can sign a proof for a different URI. The caller signs the URI it called,
+  // so with TRUST_PROXY the forwarded scheme and host count.
   app.use((req: Request, _res: Response, next: NextFunction) => {
     runWithDpopRequest(
       {
         header: req.headers.dpop,
         method: req.method,
-        url: `${req.protocol}://${req.host}${req.path}`,
+        url: `${requestOrigin(req, config.trustProxy)}${req.path}`,
       },
       () => next(),
     );
@@ -724,6 +744,28 @@ export function createApp(
     });
   };
 
+  // Operator-read (ADR 0037): Runtime knowledge reads authenticate with a
+  // transaction token on the six knowledge read routes only. Off by default;
+  // every other request reaches `authMiddleware` unchanged.
+  const operatorReadAuth = createOperatorReadAuth({
+    enabled: config.operatorReadEnabled,
+    ...(config.operatorReadEnabled && config.transactionJwksUri !== null
+      ? {
+          verifyOptions: {
+            jwks: createRemoteJWKSet(new URL(config.transactionJwksUri)),
+            issuer: config.transactionIssuer,
+            audience: config.transactionAudience,
+            clockToleranceSeconds: config.transactionClockToleranceSeconds,
+            maxTtlSeconds: config.transactionMaxTtlSeconds,
+            requireBinding: config.transactionRequireBinding,
+            dpopReplayCache,
+          },
+        }
+      : {}),
+    authMiddleware,
+    tenantIsolationEnabled: config.tenantIsolationEnabled,
+    defaultTenantId: config.defaultTenantId,
+  });
   const webAuthMiddleware = createWebAuthMiddleware(
     config.monitorToken,
     oidcProvider ?? undefined,
@@ -1036,6 +1078,13 @@ export function createApp(
     ...(summaryClient ? { summaryClient } : {}),
     contextualChunkLlm: config.contextualChunkLlm,
     ftsContextualHeader: config.ftsContextualHeader === "on",
+    // FTS_COMPOUND_SPLIT=index: compound parts of v2 units go into ts_search too.
+    ...(config.ftsCompoundSplit === "index"
+      ? (() => {
+          const lexicons = createFtsLexiconCache(revisionPool, logger);
+          return { compoundLexicon: (table: string) => lexicons.get(table) };
+        })()
+      : {}),
     // Ingest-time injection scoring (ADR 0073): null when unconfigured, so
     // ingest behaves exactly as before and injection_score stays NULL.
     ...(injectionClassifier ? { injectionClassifier } : {}),
@@ -1048,7 +1097,7 @@ export function createApp(
       : {}),
     // A document may arrive for a collection that does not exist yet; create
     // it with the same defaults the v1 ingest paths use.
-    ensureCollection: (collection, vectorSize) =>
+    ensureCollection: (collection, vectorSize, acl) =>
       postgresClient.ensureCollection(collection, vectorSize, {
         language: config.defaultFtsLanguage,
         ...(config.sparseModel
@@ -1057,6 +1106,7 @@ export function createApp(
         quantization: config.quantization,
         embeddingModel: config.embedModel,
         embeddingModelRevision: config.embedModelRevision,
+        ...(acl ? { allowedUsers: acl.allowedUsers, allowedGroups: acl.allowedGroups } : {}),
       }),
     logger,
   });
@@ -1306,7 +1356,9 @@ export function createApp(
     rateLimiter.middleware(req, res, next);
   });
   app.get("/", webAuthMiddleware, (_req: Request, res: Response) => {
-    res.status(200).type("html").send(getTestPageHtml());
+    const nonce = createCspNonce();
+    res.set(htmlPageSecurityHeaders(nonce));
+    res.status(200).type("html").send(applyScriptNonce(getTestPageHtml(), nonce));
   });
 
   app.post("/login", loginHandler);
@@ -1736,7 +1788,8 @@ export function createApp(
   );
   app.get(
     "/admin/stats",
-    authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
+    operatorReadAuth,
     authorizeAdmin,
     collectionAccessQuery,
     adminStatsHandler,
@@ -1745,7 +1798,8 @@ export function createApp(
   // ── Read-only query endpoints (mirror the MCP read tools) ────────────────
   app.get(
     "/documents",
-    authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
+    operatorReadAuth,
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.listDocuments,
@@ -1766,14 +1820,16 @@ export function createApp(
   );
   app.get(
     "/folders",
-    authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
+    operatorReadAuth,
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.listFolders,
   );
   app.get(
     "/summaries",
-    authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
+    operatorReadAuth,
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.getSummaries,
@@ -1787,17 +1843,32 @@ export function createApp(
   );
   app.get(
     "/collection-stats",
-    authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
+    operatorReadAuth,
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.collectionStats,
   );
 
+  // An operator-read principal (ADR 0037) gets the tenant- and ACL-filtered
+  // list; every other caller keeps the global-admin listing.
   app.get(
     "/collections",
-    authMiddleware,
-    authorizeGlobalAdmin,
-    listCollectionsHandler,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
+    operatorReadAuth,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
+    (req: Request, res: Response, next: NextFunction) => {
+      const operatorRead = getPrincipal(req).source === "operator-read";
+      const authorize = operatorRead ? authorizeRead : authorizeGlobalAdmin;
+      const handler = operatorRead ? uiListCollectionsHandler : listCollectionsHandler;
+      authorize(req, res, (err?: unknown) => {
+        if (err !== undefined) {
+          next(err);
+          return;
+        }
+        void handler(req, res, next);
+      });
+    },
   );
   app.delete(
     "/collections/:name",
@@ -2020,7 +2091,8 @@ async function main(): Promise<void> {
     rrfMissingZero: config.rrfMissingZero,
     ftsRanker: config.ftsRanker,
     ftsContextualHeader: config.ftsContextualHeader === "on",
-    ftsCompoundSplit: config.ftsCompoundSplit === "query",
+    ftsCompoundSplit: config.ftsCompoundSplit !== "off",
+    ftsCompoundIndex: config.ftsCompoundSplit === "index",
     statsFlushIntervalMs: config.statsFlushIntervalMs,
     quantization: config.quantization,
     embeddingModel: config.embedModel,

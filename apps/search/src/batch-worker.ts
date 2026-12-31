@@ -45,6 +45,7 @@
  * (`finalizeRevision`), and when idle it resumes interrupted switches.
  */
 
+import { compoundPartsForQuery } from "./compound-split.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import { randomUUID } from "node:crypto";
 import type { InjectionClassifierClient } from "./injection-classifier-client.js";
@@ -190,6 +191,12 @@ export interface BatchWorkerOptions {
    * Only newly written units are affected. Default: false.
    */
   ftsContextualHeader?: boolean;
+  /**
+   * FTS_COMPOUND_SPLIT=index: the cached lexicon of a collection table, or
+   * undefined while it is not built yet. Long compounds in each unit then also
+   * contribute their parts to `ts_search`.
+   */
+  compoundLexicon?: (table: string) => Set<string> | undefined;
   /** pgvector column type for the vector cast: "vector" or "halfvec". Default: "vector". */
   vecType?: "vector" | "halfvec";
   /**
@@ -207,7 +214,11 @@ export interface BatchWorkerOptions {
    * for a new collection; without this the first batch would fail on the
    * missing table forever. Omitted, a missing collection is an error.
    */
-  ensureCollection?: (collection: string, vectorSize: number) => Promise<{ ok: true } | { ok: false; error: { message: string } }>;
+  ensureCollection?: (
+    collection: string,
+    vectorSize: number,
+    acl?: { allowedUsers: string[]; allowedGroups: string[] },
+  ) => Promise<{ ok: true } | { ok: false; error: { message: string } }>;
   /**
    * Narrow the claim to a single tenant. Undefined in production, where any
    * worker may process any staged batch. Set only by integration suites that
@@ -286,6 +297,7 @@ export function createBatchWorker(
   const summaryClient = options.summaryClient;
   const contextualChunkLlm = options.contextualChunkLlm ?? false;
   const ftsContextualHeader = options.ftsContextualHeader ?? false;
+  const compoundLexicon = options.compoundLexicon;
   const injectionClassifier = options.injectionClassifier ?? null;
   const injectionClassifierConcurrency = Math.max(
     1,
@@ -593,7 +605,10 @@ export function createBatchWorker(
       // is known, before anything is written into it.
       const vectorSize = vectors[0]?.length ?? 0;
       const ensured = options.ensureCollection
-        ? await options.ensureCollection(batch.collection, vectorSize)
+        ? await options.ensureCollection(batch.collection, vectorSize, {
+            allowedUsers: acl.allowedUsers,
+            allowedGroups: acl.allowedGroups,
+          })
         : { ok: false as const, error: { message: "no collection bootstrap configured" } };
       if (!ensured.ok) {
         throw new Error(`Collection "${batch.collection}" does not exist and could not be created: ${ensured.error.message}`);
@@ -676,6 +691,7 @@ export function createBatchWorker(
         provenance,
         ftsContextualHeader,
         injectionScores[i] ?? null,
+        compoundLexicon?.(table),
       );
     }
 
@@ -1118,6 +1134,7 @@ async function upsertUnit(
   provenance?: ExtractProvenance,
   ftsContextualHeader = false,
   injectionScore: number | null = null,
+  compoundLexicon?: Set<string>,
 ): Promise<void> {
   const info = acl.info ?? {};
   const reference = `${batch.reference}#unit:${unit.unitId}`;
@@ -1149,9 +1166,16 @@ async function upsertUnit(
     ftsContextualHeader && headerParts.length > 0
       ? prepareFtsContent(headerParts.join("\n"))
       : "";
-  const tsSearchSql = ftsHeader
-    ? `setweight(to_tsvector('${lang}', $31), 'D') || to_tsvector('${lang}', $4)`
-    : `to_tsvector('${lang}', $4)`;
+  // FTS_COMPOUND_SPLIT=index: parts of long compounds as unstemmed lexemes.
+  const compoundParts =
+    compoundLexicon !== undefined ? compoundPartsForQuery(unit.content, compoundLexicon) : [];
+  const compoundParam = ftsHeader ? 32 : 31;
+  const compoundSql =
+    compoundParts.length > 0 ? ` || array_to_tsvector($${compoundParam}::text[])` : "";
+  const tsSearchSql =
+    (ftsHeader
+      ? `setweight(to_tsvector('${lang}', $31), 'D') || to_tsvector('${lang}', $4)`
+      : `to_tsvector('${lang}', $4)`) + compoundSql;
   // The header rides on $31 and is appended ONLY when the SQL references it:
   // Postgres rejects a bind whose parameter count exceeds the statement's.
   // injection_score ($30) is always present — NULL means "not classified".
@@ -1235,6 +1259,7 @@ async function upsertUnit(
   ];
   // $31: contextual header for ts_search, appended only when the SQL references it
   if (ftsHeader) params.push(ftsHeader);
+  if (compoundParts.length > 0) params.push(compoundParts);
   await client.query(sql, params);
 }
 

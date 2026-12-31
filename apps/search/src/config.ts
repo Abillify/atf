@@ -580,9 +580,14 @@ export interface Config {
    * keeps its exact-match semantics. A query for
    * `Revisionsarbeitsplatz` then also finds chunks containing
    * `Arbeitsplatz`. The lexicon is built asynchronously, so the first query
-   * per collection runs without splitting. `off` keeps the status quo.
+   * per collection runs without splitting. `index` does the same for queries
+   * and also writes the parts of long compounds in each newly ingested chunk
+   * into its tsvector, so a query for `Arbeitsplatz` finds an indexed
+   * `Revisionsarbeitsplatz`; rows written before keep their tsvector until
+   * re-ingestion, and chunks ingested before the collection lexicon is cached
+   * are written without parts. `off` keeps the status quo.
    */
-  ftsCompoundSplit: "off" | "query"; // FTS_COMPOUND_SPLIT (default: "off")
+  ftsCompoundSplit: "off" | "query" | "index"; // FTS_COMPOUND_SPLIT (default: "off")
 
   /**
    * Fraction of the chunk token budget the contextual embedding header may
@@ -799,6 +804,14 @@ export interface Config {
    * envelopes are refused with a binding mismatch instead of passing.
    */
   transactionRequireBinding: boolean; // TRANSACTION_REQUIRE_BINDING (default: false)
+  /**
+   * OPERATOR_READ_ENABLED (ADR 0037): accept a Runtime transaction token with
+   * `purpose: "operator-read"` as the Bearer credential on the knowledge read
+   * endpoints (GET /collections, /collection-stats, /documents, /folders,
+   * /summaries, /admin/stats). Verified against TRANSACTION_JWKS_URI,
+   * TRANSACTION_ISSUER and TRANSACTION_AUDIENCE; requires TRANSACTION_JWKS_URI.
+   */
+  operatorReadEnabled: boolean; // OPERATOR_READ_ENABLED (default: false)
 
   /** Stateless MCP 2026-07-28 endpoint path. Default: /mcp/v2026. */
   mcp2026Path: string;
@@ -1571,7 +1584,7 @@ export function loadConfig(): Config {
   );
   const ftsCompoundSplit = parseEnumEnv(
     "FTS_COMPOUND_SPLIT",
-    ["off", "query"] as const,
+    ["off", "query", "index"] as const,
     "off",
   );
   const contextHeaderMaxFraction =
@@ -1704,6 +1717,12 @@ export function loadConfig(): Config {
   if (transactionRequireBinding && transactionEnforcement === "off") {
     throw new Error(
       "TRANSACTION_REQUIRE_BINDING=true requires TRANSACTION_ENFORCEMENT to be optional or required",
+    );
+  }
+  const operatorReadEnabled = parseBoolEnv("OPERATOR_READ_ENABLED", false);
+  if (operatorReadEnabled && transactionJwksUri === null) {
+    throw new Error(
+      "OPERATOR_READ_ENABLED=true requires TRANSACTION_JWKS_URI (the Runtime's public transaction keys)",
     );
   }
   const mcp2026Path = optionalString("MCP_2026_PATH") ?? "/mcp/v2026";
@@ -2188,6 +2207,7 @@ export function loadConfig(): Config {
     transactionClockToleranceSeconds,
     transactionMaxTtlSeconds,
     transactionRequireBinding,
+    operatorReadEnabled,
     mcp2026Path,
     mcpServiceName,
     mcpServiceVersion,

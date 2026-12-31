@@ -58,16 +58,20 @@ are the maintenance windows below and any designated LTS release.
 
 ### Before 1.0
 
-ATF is pre-1.0. The **two most recent minor releases** are supported; a minor release
-stops being supported 90 days after the next minor release ships. Fixes land on the
-`release/X.Y` branch of each supported minor and ship as patch releases from it.
+ATF is pre-1.0 and ships minor releases often, sometimes several in a week, so the window is
+counted in days rather than in releases: **every minor release is supported for 90 days from
+the date it was released.** Security fixes land on `main` and ship in the latest minor. For an
+older minor that is still inside its 90 days, the fix ships as a patch release from the
+`release/X.Y` branch of that minor; the branch is cut from the minor's last tag when the first
+fix for it is needed. Moving to the latest minor is always the quickest way to a fix, and
+[UPGRADE.md](docs/UPGRADE.md) lists every step it takes.
 
 | Version | Supported |
 | --- | --- |
 | `main` | Yes (development branch, not a support channel) |
-| Latest minor (currently `0.47.4`) | Yes |
-| Previous minor | Yes, until 90 days after the next minor ships |
-| Older minors | No — upgrade to a supported minor |
+| Latest minor (currently `0.47.4`) | Yes, all fixes |
+| Any minor released in the last 90 days | Security fixes, as patch releases from `release/X.Y` |
+| Minors released more than 90 days ago | No — upgrade to a supported minor |
 
 ### From 1.0.0
 
