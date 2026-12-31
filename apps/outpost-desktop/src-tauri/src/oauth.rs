@@ -125,11 +125,79 @@ fn percent_decode(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::LoopbackListener;
-    use std::io::Write;
-    use std::net::TcpStream;
+    use super::{percent_decode, read_redirect, LoopbackListener};
+    use std::collections::HashMap;
+    use std::io::{Read, Write};
+    use std::net::{Shutdown, TcpListener, TcpStream};
     use std::thread;
     use std::time::Duration;
+
+    /// Sends `request` from a client socket, runs `read_redirect` on the
+    /// accepted server socket and returns its result with what the client got.
+    fn redirect(request: &[u8]) -> (Result<HashMap<String, String>, String>, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client.write_all(request).unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let result = read_redirect(&mut server);
+        drop(server);
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        (result, answer)
+    }
+
+    #[test]
+    fn percent_decode_handles_escapes_plus_and_invalid_sequences() {
+        assert_eq!(percent_decode("%20"), " ");
+        assert_eq!(percent_decode("a%2Fb"), "a/b");
+        assert_eq!(percent_decode("+"), " ");
+        assert_eq!(percent_decode("a+b%2B"), "a b+");
+        assert_eq!(percent_decode("a%zzb"), "a%zzb");
+        assert_eq!(percent_decode("abc%"), "abc%");
+        assert_eq!(percent_decode("%4"), "%4");
+        assert_eq!(percent_decode(""), "");
+    }
+
+    #[test]
+    fn read_redirect_parses_the_query_and_answers_the_browser() {
+        let (result, answer) = redirect(
+            b"GET /callback?flag&code=a%2Bb&state=x+y HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        );
+        let values = result.unwrap();
+        assert_eq!(values.len(), 2, "a pair without '=' is skipped: {values:?}");
+        assert_eq!(values.get("code").map(String::as_str), Some("a+b"));
+        assert_eq!(values.get("state").map(String::as_str), Some("x y"));
+        assert!(
+            answer.starts_with("HTTP/1.1 200 OK\r\n"),
+            "answer: {answer}"
+        );
+    }
+
+    #[test]
+    fn read_redirect_without_a_query_yields_an_empty_map() {
+        let (result, answer) = redirect(b"GET /callback HTTP/1.1\r\n\r\n");
+        assert!(result.unwrap().is_empty());
+        assert!(answer.starts_with("HTTP/1.1 200 OK"));
+    }
+
+    #[test]
+    fn read_redirect_rejects_an_empty_or_malformed_request_line() {
+        let (empty, _) = redirect(b"");
+        assert_eq!(empty.unwrap_err(), "Ungueltige OAuth-Redirect-Anfrage");
+        let (malformed, answer) = redirect(b"GARBAGE\r\n\r\n");
+        assert_eq!(malformed.unwrap_err(), "Ungueltige OAuth-Redirect-Anfrage");
+        assert!(
+            answer.is_empty(),
+            "no answer on a rejected request: {answer}"
+        );
+    }
+
+    #[test]
+    fn bound_listener_reports_its_port() {
+        let listener = LoopbackListener::bind().unwrap();
+        assert!(listener.port().unwrap() > 0);
+    }
 
     #[test]
     fn accepts_code_and_state_on_random_loopback_port() {
