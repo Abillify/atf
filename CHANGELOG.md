@@ -26,10 +26,13 @@ releases:
   `knowledge.read`. Configure `KNOWLEDGE_SEARCH_URL` and `KNOWLEDGE_EXTRACT_URL` (audiences
   `KNOWLEDGE_SEARCH_AUDIENCE`, `KNOWLEDGE_EXTRACT_AUDIENCE`) in the Runtime and opt in with
   `OPERATOR_READ_ENABLED=true` plus `TRANSACTION_JWKS_URI` in Search and Extract; Extract also
-  gains `TRANSACTION_ISSUER` and `TRANSACTION_AUDIENCE`. Without the opt-in both services
-  refuse such tokens on every route. The collection list shows only collections with
-  documents of the tenant. The deployment manifest switch `knowledgeView.enabled` (default
-  `false`) renders these variables with matching issuer and audiences; `atf init` writes it
+  gains `TRANSACTION_ISSUER`, `TRANSACTION_AUDIENCE`, `TRANSACTION_MAX_TTL_SECONDS` (default
+  300), `TRANSACTION_CLOCK_TOLERANCE_SECONDS` and `TRANSACTION_REQUIRE_BINDING`. Without the
+  opt-in both services refuse such tokens on every route. The collection list shows only
+  collections with documents of the tenant; when Search cannot count them it flags the list
+  `countsUnavailable` and logs the failure, and the Runtime answers 502. The deployment manifest
+  switch `knowledgeView.enabled` (default `false`) renders these variables with matching issuer
+  and audiences and the two service hosts in `EGRESS_ALLOW_PRIVATE_HOSTS`; `atf init` writes it
   disabled, and Search and Extract get `OPERATOR_READ_ENABLED=false` explicitly. See
   [DEPLOYMENT.md](DEPLOYMENT.md#knowledge-view-in-control).
 - **Knowledge base page in Control** (ADR 0037): `/knowledge` in the Connections area shows one
@@ -112,6 +115,9 @@ releases:
   (`$$…$$`, `$tag$…$tag$`), an `E'…'` literal or the PostgreSQL JSONB operators `?`, `?|`
   and `?&` no longer shifts or breaks the bindings. Bind tokens inside dollar-quoted
   bodies and `E'…'` literals are left untouched, like in ordinary string literals.
+  A question mark written as `\?` keeps working.
+- **Search and Extract**: with `TRUST_PROXY=true` the DPoP check compares the proof with the
+  forwarded scheme and host, so DPoP-bound transaction tokens work behind a TLS-terminating proxy.
 - **Runtime**: edge and `when` conditions accept the documented deep paths
   `node.<id>.classification.<field>` and `turn[<n>].<id>.classification.<field>`. The
   validator rejected every path deeper than two segments ("Unexpected token ".""), and a

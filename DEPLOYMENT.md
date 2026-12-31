@@ -44,18 +44,28 @@ talks to the Runtime; the Runtime reads Search and Extract with a short-lived tr
 - **Runtime:** `KNOWLEDGE_SEARCH_URL` and `KNOWLEDGE_EXTRACT_URL` (the services' base URLs) and a
   transaction signing key (`TRANSACTION_SIGNING_KEY` or `TRANSACTION_SIGNING_KEY_FILE`).
   `KNOWLEDGE_SEARCH_AUDIENCE` (default `vectorsearch`) and `KNOWLEDGE_EXTRACT_AUDIENCE` (default
-  `extract`) name the token audience per service.
+  `extract`) name the token audience per service. The Runtime reads both services through its
+  egress guard: list their hosts in `EGRESS_ALLOW_PRIVATE_HOSTS` when they resolve to private
+  addresses (in-cluster service names do), and in `EGRESS_ALLOWED_HOSTS` when that allowlist is
+  set; otherwise the reads answer `502` with `outbound address not allowed`.
 - **Search and Extract:** `OPERATOR_READ_ENABLED=true`, `TRANSACTION_JWKS_URI` pointing at the
   Runtime's `/.well-known/atf-transaction-jwks.json`, `TRANSACTION_ISSUER` equal to the Runtime's
   `AGENT_TRANSACTION_ISSUER` (default `aiperator`; Search's own default `vectorsearch-client` does
   not match) and `TRANSACTION_AUDIENCE` equal to the Runtime's `KNOWLEDGE_*_AUDIENCE` for that
   service. Both services refuse to start with `OPERATOR_READ_ENABLED=true` and no
-  `TRANSACTION_JWKS_URI`.
+  `TRANSACTION_JWKS_URI`. `TRANSACTION_MAX_TTL_SECONDS` (Search default 900, Extract default
+  300) must be at least the Runtime's `AGENT_TRANSACTION_TTL_SECONDS` (default 60);
+  `TRANSACTION_REQUIRE_BINDING=true` refuses tokens without an mTLS or DPoP sender constraint.
+  Behind a TLS-terminating proxy set `TRUST_PROXY=true` and let the proxy send
+  `X-Forwarded-Proto`: the Runtime's DPoP proof covers the `https://` address it called.
 - **Access:** the Runtime grants `knowledge:read` to the roles `operator` and `admin`; Control
   shows the page and its navigation entry to those roles only. An identity without a verified
-  tenant claim must pick the tenant on the page.
+  tenant claim (a shared `OPERATOR_TOKENS` entry, an OIDC token without a tenant claim) must
+  pick the tenant on the page and can pick any tenant; issue tenant claims to operators who
+  must stay within one tenant.
 With the manifest, `knowledgeView: { enabled: true }` in `atf.yaml` renders all of the above
-with matching issuer and audiences ([docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md));
+with matching issuer and audiences and the two hosts in `EGRESS_ALLOW_PRIVATE_HOSTS`
+([docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md));
 `atf init` writes it as `enabled: false`. Until both sides are configured the Runtime routes
 `GET /monitoring/knowledge/*` answer `503` naming the missing variable, and Search or Extract
 refuse the token with `403`.
