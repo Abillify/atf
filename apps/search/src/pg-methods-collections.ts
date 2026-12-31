@@ -182,24 +182,29 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           { totalChunks: number; totalDocs: number }
         >();
 
-        try {
-          if (countUnions === "") throw new Error("no collection table exists");
-          const countResult = await client.query<{
-            tbl: string;
-            total_chunks: string;
-            total_docs: string;
-          }>(countUnions, countParams.values);
-          for (const row of countResult.rows) {
-            countMap.set(row.tbl, {
-              totalChunks: parseInt(row.total_chunks, 10),
-              totalDocs: parseInt(row.total_docs, 10),
-            });
-          }
-        } catch {
-          // If any collection table has been dropped externally, fall back to
-          // zero counts rather than failing the entire list operation.
-          for (const r of rows) {
-            countMap.set(r.collection_table, { totalChunks: 0, totalDocs: 0 });
+        // A failed count keeps the list available with zero counts, flagged
+        // as `countsUnavailable` so a caller that filters on the counts (the
+        // Runtime's knowledge view) can report an error instead of an empty list.
+        let countsUnavailable = false;
+        if (countUnions !== "") {
+          try {
+            const countResult = await client.query<{
+              tbl: string;
+              total_chunks: string;
+              total_docs: string;
+            }>(countUnions, countParams.values);
+            for (const row of countResult.rows) {
+              countMap.set(row.tbl, {
+                totalChunks: parseInt(row.total_chunks, 10),
+                totalDocs: parseInt(row.total_docs, 10),
+              });
+            }
+          } catch (cause) {
+            countsUnavailable = true;
+            ctx.logger.warn(
+              { error: cause instanceof Error ? cause.message : String(cause) },
+              "Collection document counts failed; listing collections with zero counts",
+            );
           }
         }
 
@@ -226,6 +231,7 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           totalChunks: countMap.get(r.collection_table)?.totalChunks ?? 0,
           allowedUsers: r.allowed_users ?? [],
           allowedGroups: r.allowed_groups ?? [],
+          ...(countsUnavailable ? { countsUnavailable: true as const } : {}),
         }));
       });
     },

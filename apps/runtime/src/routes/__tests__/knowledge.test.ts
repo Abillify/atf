@@ -151,6 +151,20 @@ describe("GET /monitoring/knowledge/*", () => {
     expect(await res.json()).toEqual({ tenantId: "tenant-a", collections: [{ collection: "handbook", totalDocs: 2 }] });
   });
 
+  it("answers 502 instead of an empty list when Search could not count the documents", async () => {
+    const search = upstream({
+      "/collections": {
+        body: { status: "ok", collections: [{ collection: "handbook", totalDocs: 0, countsUnavailable: true }] },
+      },
+    });
+    const { app, audit } = buildApp({ fetchFn: search.fetchFn });
+    const res = await get(app, "/monitoring/knowledge/collections?tenant_id=tenant-a");
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ error: { type: "upstream_error", upstreamCode: "COUNTS_UNAVAILABLE" } });
+    const [entry] = await audit.list({ actionPrefix: "knowledge.read" });
+    expect(entry?.outcome).toBe("error");
+  });
+
   it("requires tenant_id for an identity without a tenant claim", async () => {
     const { app, requests } = buildApp();
     const res = await get(app, "/monitoring/knowledge/documents");

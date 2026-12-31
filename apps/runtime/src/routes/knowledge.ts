@@ -131,6 +131,15 @@ function hasOwnDocuments(item: unknown): boolean {
   return typeof totalDocs === "number" && totalDocs > 0;
 }
 
+/**
+ * Search lists its collections with zero counts, flagged `countsUnavailable`,
+ * when the counts fail. Filtering on them would show an empty list, so the
+ * read fails instead.
+ */
+function countsUnavailable(item: unknown): boolean {
+  return typeof item === "object" && item !== null && (item as { countsUnavailable?: unknown }).countsUnavailable === true;
+}
+
 export function createKnowledgeRouter(deps: KnowledgeRouterDeps): Hono {
   const app = new Hono();
   const authRequired = deps.authRequired ?? false;
@@ -403,7 +412,16 @@ export function createKnowledgeRouter(deps: KnowledgeRouterDeps): Hono {
           ? read.get("/collection-stats", ["collection", "path_prefix"])
           : Promise.resolve(undefined),
       ]);
-      const items = asArray(list.collections).filter(hasOwnDocuments);
+      const all = asArray(list.collections);
+      if (all.some(countsUnavailable)) {
+        throw new UpstreamFailure(
+          "/collections",
+          undefined,
+          "COUNTS_UNAVAILABLE",
+          "knowledge upstream /collections could not count the tenant's documents",
+        );
+      }
+      const items = all.filter(hasOwnDocuments);
       return {
         body: { collections: items, ...(stats !== undefined ? { stats: stats.stats } : {}) },
         resultCount: items.length,

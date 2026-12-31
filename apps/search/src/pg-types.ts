@@ -626,6 +626,8 @@ export interface CollectionInfo {
   allowedUsers: string[];
   /** Collection-level ACL: groups allowed to access it (empty = public). */
   allowedGroups: string[];
+  /** Set when the counts could not be read; `totalDocs`/`totalChunks` are then 0 placeholders. */
+  countsUnavailable?: true;
 }
 
 /** Aggregate counts for a collection, optionally scoped to a folder prefix. */
