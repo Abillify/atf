@@ -110,7 +110,8 @@ describe("converter RPC over a real Unix socket", () => {
   });
 
   async function startTestServer(): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), "atf-converter-rpc-"));
+    // Short prefix: a Unix socket path holds only about 100 characters.
+    const dir = await mkdtemp(join(tmpdir(), "rpc-"));
     const socketPath = join(dir, "converter.sock");
     const server = await startConverterServer({
       socketPath,
@@ -172,7 +173,7 @@ describe("converter RPC over a real Unix socket", () => {
   });
 
   it("reports CONVERTER_UNAVAILABLE when no converter is listening", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "atf-converter-gone-"));
+    const dir = await mkdtemp(join(tmpdir(), "rpc-"));
     configureConverterTransport({
       mode: "isolated",
       socketPath: join(dir, "nothing-here.sock"),
@@ -201,7 +202,7 @@ describe("converter RPC over a real Unix socket", () => {
   it("probes the socket for readiness", async () => {
     const socketPath = await startTestServer();
     await expect(probeConverterSocket(socketPath)).resolves.toBe(true);
-    const dir = await mkdtemp(join(tmpdir(), "atf-converter-gone-"));
+    const dir = await mkdtemp(join(tmpdir(), "rpc-"));
     await expect(probeConverterSocket(join(dir, "absent.sock"))).resolves.toBe(
       false,
     );

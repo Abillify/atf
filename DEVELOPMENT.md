@@ -298,6 +298,11 @@ Tests, docs, prompts, screenshots, and examples use synthetic names, reserved ex
 copy customer documents, names, identifiers, endpoints, or production traces into this
 repository.
 
+Tests may create temporary files with `os.tmpdir()` and need not remove them: each `bun test` or
+Vitest run gets its own `TMPDIR`, which `scripts/test-temp-dir/` deletes at the end. The next run
+removes the directory of a run that was killed. Reference the preload in the `bunfig.toml`, or the
+`globalSetup` in the `vitest.config.ts`, of a new workspace whose tests write files.
+
 ## Adding a dependency
 
 ```bash

@@ -8,6 +8,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "jsdom",
+    globalSetup: ["../../scripts/test-temp-dir/vitest-global-setup.ts"],
     setupFiles: ["./src/test-setup.ts"],
     // The Playwright specs under e2e/ run exclusively via `test:e2e`
     // (playwright test). Vitest must not collect them, otherwise the import of
