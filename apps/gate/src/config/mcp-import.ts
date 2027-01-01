@@ -134,7 +134,7 @@ async function listRemoteTools(
           { allowedPrivateHosts: privateHosts },
         ),
   });
-  const client = new Client({ name: "mcpgate-import", version: "0.47.4" }, { capabilities: {} });
+  const client = new Client({ name: "mcpgate-import", version: "0.48.0" }, { capabilities: {} });
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {

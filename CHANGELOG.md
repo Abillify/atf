@@ -17,7 +17,17 @@ releases:
   time rather than mid-execution.
 
 ## [Unreleased]
+
+## [0.48.0] - 2027-01-01
+
+### Compatible with
+
+This release runs beside ATF services on `0.48.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
 ### Added
+
 - **Document version in search hits**: `POST /v2/search` and the MCP `search` tool in v2 mode
   return `version` (string: label, else date) and `version_info` (`{ label?, date?, source }`)
   when the hit's revision has a stored version. Existing documents are covered without a
@@ -88,7 +98,9 @@ releases:
 - **Docs**: [OPERATIONS-TCO.md](docs/OPERATIONS-TCO.md) sizes the reranker for German corpora;
   the documentation index lists `COMPATIBILITY.md` and three runbooks that were unlinked;
   the README names all fourteen packages.
+
 ### Changed
+
 - **Support policy**: before 1.0 every minor release is supported for 90 days from its
   release date (was: the two most recent minors). Security fixes ship in the latest minor and,
   for an older minor inside its window, as patch releases from `release/X.Y`
@@ -110,11 +122,17 @@ releases:
   too (*Sign in*, *Sign in with SSO*, *Invalid token*).
 - **Control**: the ⌘K button in the header is named by its visible text (*Search…*) instead
   of "Command palette", which it keeps as tooltip (WCAG 2.5.3 label in name).
+
 ### Deprecated
+
 - **Gate**: the tool type `taigaApi` is product-specific and leaves the Gate core in 0.49.
   A configured `taigaApi` tool logs a deprecation warning at startup. See
   [DEPRECATIONS.md](docs/DEPRECATIONS.md).
+
 ### Security
+
+- **Outpost desktop**: `zbus` 5.19.3 for RUSTSEC-2026-0752, a deadlock that could stop a D-Bus
+  service from answering calls.
 - **Runtime/Gate/Search**: `ws` 8.23.4 (root override) for CVE-2026-162250, CVE-2026-162251,
   CVE-2026-162252 and CVE-2026-162253. A WebSocket peer could crash the process, block its
   event loop or exhaust its memory. `ws` arrives transitively through `mqtt` and `langsmith`.
@@ -124,7 +142,9 @@ releases:
   per-response nonce CSP (`script-src 'nonce-…'`); the Search test page no longer uses inline
   event handlers. The helpers live in `@atf/security-kit` (`baseSecurityHeaders`,
   `htmlPageSecurityHeaders`, `applyScriptNonce`).
+
 ### Fixed
+
 - **Outpost desktop**: the keychain bridge treats keyring 4's "No matching credential found"
   as a missing key, so reading or deleting a key that does not exist succeeds with no value
   instead of failing. The OAuth loopback decodes percent-encoded UTF-8 (`%C3%A4` → `ä`) in

@@ -13,7 +13,7 @@
     },
     "apps/control": {
       "name": "@atf/control",
-      "version": "0.47.4",
+      "version": "0.48.0",
       "dependencies": {
         "@atf/answer-seal": "workspace:0.1.0",
         "@atf/canonical-json": "workspace:1.0.1",
@@ -50,7 +50,7 @@
     },
     "apps/extract": {
       "name": "@atf/extract",
-      "version": "0.47.4",
+      "version": "0.48.0",
       "dependencies": {
         "@atf/canonical-json": "workspace:1.0.1",
         "@atf/erasure-contract": "workspace:1.0.1",
@@ -86,7 +86,7 @@
     },
     "apps/gate": {
       "name": "@atf/gate",
-      "version": "0.47.4",
+      "version": "0.48.0",
       "dependencies": {
         "@atf/canonical-json": "workspace:1.0.1",
         "@atf/erasure-contract": "workspace:1.0.1",
@@ -159,7 +159,7 @@
     },
     "apps/runtime": {
       "name": "@atf/runtime",
-      "version": "0.47.4",
+      "version": "0.48.0",
       "dependencies": {
         "@ai-sdk/amazon-bedrock": "5.0.170",
         "@ai-sdk/anthropic": "4.0.127",
@@ -203,7 +203,7 @@
     },
     "apps/search": {
       "name": "@atf/search",
-      "version": "0.47.4",
+      "version": "0.48.0",
       "dependencies": {
         "@atf/canonical-json": "workspace:1.0.1",
         "@atf/erasure-contract": "workspace:1.0.1",
@@ -238,7 +238,7 @@
     },
     "integration/system": {
       "name": "@atf/system-integration",
-      "version": "0.47.4",
+      "version": "0.48.0",
       "dependencies": {
         "@atf/contract-adapter": "workspace:1.0.0",
         "@atf/evidence-contract": "workspace:1.1.1",
