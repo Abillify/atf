@@ -7,6 +7,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "node",
+    globalSetup: ["../../scripts/test-temp-dir/vitest-global-setup.ts"],
     testTimeout: 30000,
     hookTimeout: 30000,
   },

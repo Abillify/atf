@@ -1,0 +1,3 @@
+[test]
+# One temporary directory per test run, removed at the end.
+preload = ["../../scripts/test-temp-dir/bun-preload.ts"]
