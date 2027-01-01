@@ -18,6 +18,14 @@ releases:
 
 ## [Unreleased]
 
+## [0.49.0] - 2027-01-01
+
+### Compatible with
+
+This release runs beside ATF services on `0.49.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
 ### Added
 
 - **Extract: Markdown as a source format.** `.md`, `.markdown` and `text/markdown` are read
@@ -41,6 +49,12 @@ releases:
   addresses become figures: stored as assets, described by the vision model and searchable by
   what they show and the text in them. Only these files make a vision call, one per image; an
   edited document takes over the descriptions of its unchanged images.
+
+### Deprecated
+
+- **Gate**: the tool type `taigaApi` stays in 0.49; its removal moves from 0.49 to 0.50. The
+  out-of-tree example that replaces it ships with the removal. See
+  [DEPRECATIONS.md](docs/DEPRECATIONS.md).
 
 ### Fixed
 
