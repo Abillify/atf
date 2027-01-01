@@ -18,6 +18,13 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Outpost: Outline webhooks (preview).** With `webhook: true` on an `outline` source the
+  daemon registers a webhook in the wiki, checks it at start and every hour, and starts the
+  sync seconds after a change to a page, a permission or a group. Needs `webhooks.publicUrl`
+  and the API token of an Outline administrator; the interval sync stays as the safety net.
+
 ## [0.49.0] - 2027-01-01
 
 ### Compatible with

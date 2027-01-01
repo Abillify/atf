@@ -122,7 +122,7 @@ sources:
       - "Archive/**"
 ```
 
-The token is an Outline API key. It sees what its user sees, so use an account that can read every collection to be synced. The Outpost only reads.
+The token is an Outline API key. It sees what its user sees, so use an account that can read every collection to be synced. The Outpost only reads, except for its own webhook subscription (see below).
 
 **Pages.** Each page is uploaded as Markdown with its title, its revision as the version, the collection as a tag, and the metadata `collection_name` and `path`. Links inside the wiki become absolute, and the document links back to the page, so a search hit opens it. Pages without text are left out. `include` and `exclude` match `<collection>/<parent>/<title>`; a slash in a title is written as `-`. Use `dedup: "off"`: wikis hold separate pages with the same text, and with `auto` a small edit can be skipped as near-identical.
 
@@ -133,6 +133,26 @@ The token is an Outline API key. It sees what its user sees, so use an account t
 **Images.** With `embedImages: true` the images of a page are sent inside the Markdown file (PNG, JPEG, GIF, WebP; up to 10 MiB each and 40 MiB per page). Switch it on only when Extract reads embedded images; an older one would index the encoded bytes as text. An image that cannot be loaded stays a link and is logged as `outline.image_not_embedded`. Without the option all images stay links. Changing it sends the pages with images again.
 
 **Deletions.** Every run lists the whole wiki. Pages that were deleted, archived or unpublished follow `mirrorDelete`. When pages keep changing while they are listed, the run ends as incomplete and deletes nothing.
+
+**Webhooks.** By default a change arrives with the next interval sync. With `webhook: true` the wiki announces changes and the sync starts about 15 seconds after the last one, or after two minutes while changes keep coming:
+
+```yaml
+webhooks:
+  publicUrl: https://sync.example.com/outpost   # how the wiki reaches the receiver
+  bind: 0.0.0.0                                 # default 127.0.0.1
+  port: 8788                                    # default
+sources:
+  - type: outline
+    id: wiki
+    webhook: true
+    # ...
+```
+
+The receiver speaks plain HTTP, so put a reverse proxy with TLS in front of it that passes the path on unchanged; the wiki delivers to `<publicUrl>/outline/<sourceId>`. An address in a private network has to be allowed in Outline (`ALLOWED_PRIVATE_IP_ADDRESSES`).
+
+`daemon` sets up the webhook itself: at start and every hour it looks for a subscription with this address, creates a missing one, and repairs one that is switched off, lacks events or has another secret. This needs the API token of an Outline administrator; if the token has scopes, `webhookSubscriptions.list`, `.create` and `.update` must be among them. A failure is logged as `webhook.subscription_failed` and retried, and the sync keeps running. The signing secret is generated and kept in the credential store below `/data`. Setting `webhook: false` closes the receiver but leaves the subscription in Outline; delete it there.
+
+A delivery only starts the normal run. Its content is never used, and one without a valid, recent signature gets `401`. Changes to permissions and groups are announced as well. Keep the interval sync: it picks up what a lost delivery missed.
 
 ## Safe deletion
 

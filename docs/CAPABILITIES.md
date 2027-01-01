@@ -294,7 +294,9 @@ runs **locally** — the cloud never gets pull access to the source; the Outpost
   Outline wiki with an API token from a file. Collections the whole workspace can read get the
   source's access list, which is mandatory; private collections get the groups they are shared
   with through `aclGroupMap`, and one without a mapped group is skipped (and removed if synced
-  before). Every hit links to its page; linked files become documents of their own.
+  before). Every hit links to its page; linked files become documents of their own. With
+  `webhook: true` the Outpost registers a webhook in the wiki, and signed change notices start
+  the sync within seconds instead of at the next interval.
 - **Source access lists.** A source can carry a static `acl` (users and groups), and an
   adapter can supply one per item; the item list wins. Extract applies such a list as sent
   only to a token holding the scope `extract.acl.assign` and reports the outcome in the

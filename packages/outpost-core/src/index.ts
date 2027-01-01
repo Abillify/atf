@@ -63,6 +63,7 @@ export {
   isExtractAuthKey,
   sourceGdriveSaKey,
   sourceOauthRefreshKey,
+  outlineWebhookSecretKey,
   sourceS3AccessKeyKey,
   sourceS3SecretKeyKey,
 } from "./credentials/keys.js";
@@ -306,6 +307,19 @@ export {
   type OutlineDeps,
   type OutlineSourceOptions,
 } from "./sources/outline.js";
+export {
+  ensureOutlineWebhook,
+  OUTLINE_WEBHOOK_EVENTS,
+  outlineSignatureCheck,
+  type OutlineWebhookOptions,
+  type SignatureCheck,
+  type WebhookOutcome,
+} from "./sources/outline-webhook.js";
+export {
+  createDebouncedTrigger,
+  type DebouncedTrigger,
+  type DebouncedTriggerOptions,
+} from "./schedule/debounce.js";
 export {
   deriveReference,
   REFERENCE_HASH_LENGTH,
