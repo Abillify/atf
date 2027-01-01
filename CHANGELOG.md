@@ -18,6 +18,14 @@ releases:
 
 ## [Unreleased]
 
+## [0.49.1] - 2027-01-01
+
+### Compatible with
+
+This release runs beside ATF services on `0.49.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
 ### Added
 
 - **Outpost: Outline webhooks (preview).** With `webhook: true` on an `outline` source the
