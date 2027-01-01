@@ -55,6 +55,7 @@ import type {
   BatchAck,
   BatchStatus,
   CommitResult,
+  DocumentVersion,
   PageRange,
   Revision,
   RevisionState,
@@ -189,6 +190,16 @@ export interface RevisionStateResult extends RevisionState {
   commitPending: boolean;
 }
 
+/** The revision search currently serves for a document, with its row ACL. */
+export interface CurrentRevision {
+  revisionId: string;
+  reference: string;
+  /** `committed`, or `partial` while a first progressive revision is growing. */
+  status: RevisionStatus;
+  version?: DocumentVersion;
+  acl: RowAcl;
+}
+
 export interface RevisionStore {
   /** Ensure the staging tables exist (idempotent). */
   ensureSchema(): Promise<void>;
@@ -198,6 +209,11 @@ export interface RevisionStore {
     scope: RevisionScope,
     revisionId: string,
   ): Promise<RevisionStoreResult<RevisionStateResult>>;
+  /**
+   * The revision the document pointer names, or null without one. The caller
+   * must check `acl` before revealing that the document exists.
+   */
+  getCurrentRevision(scope: RevisionScope): Promise<RevisionStoreResult<CurrentRevision | null>>;
   commitSegment(input: CommitSegmentInput): Promise<RevisionStoreResult<CommitResult>>;
   finalCommit(input: FinalCommitInput): Promise<RevisionStoreResult<FinalCommitResult>>;
   abortRevision(
@@ -718,6 +734,36 @@ export function createRevisionStore(pool: Pool): RevisionStore {
           committedSegments,
           pagesAvailable,
           commitPending: revision.commit_state === "requested",
+        };
+      });
+    },
+
+    async getCurrentRevision(scope): Promise<RevisionStoreResult<CurrentRevision | null>> {
+      return withTenantClient(scope.tenantId, async (client) => {
+        const res = await client.query<
+          Pick<RevisionRowRaw, "revision_id" | "reference" | "status" | "allowed_users" | "allowed_groups"> & {
+            version: unknown;
+          }
+        >(
+          `SELECT r.revision_id, r.reference, r.status, r.allowed_users, r.allowed_groups,
+                  r.document_info->'version' AS version
+             FROM ${POINTER} p
+             JOIN ${REVISIONS} r
+               ON r.tenant_id = p.tenant_id AND r.collection = p.collection
+              AND r.revision_id = p.current_revision_id
+            WHERE p.tenant_id = $1 AND p.collection = $2 AND p.reference = $3
+              AND r.status <> 'aborted'`,
+          [scope.tenantId, scope.collection, scope.reference],
+        );
+        const row = res.rows[0];
+        if (!row) return null;
+        const { version } = parseDocumentInfo({ version: row.version });
+        return {
+          revisionId: row.revision_id,
+          reference: row.reference,
+          status: row.status,
+          ...(version ? { version } : {}),
+          acl: { allowedUsers: row.allowed_users ?? [], allowedGroups: row.allowed_groups ?? [] },
         };
       });
     },

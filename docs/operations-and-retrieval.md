@@ -41,6 +41,10 @@ SHA-256 over the schema, collection, query hash, temporal scope, effective retri
 and the evidence IDs, ranks, scores, and snapshot hashes. `retrievedAt` and raw content are not
 part of this reproducible hash input. The hash proves which data bytes and parameters were
 delivered — not the truth, completeness, or trustworthiness of the source.
+`provenance.documentVersion` (`{ label?, date?, source }`) reports the version stored with the
+item's revision and is absent when none is stored. It is not part of `snapshotHash`, `evidenceId`
+or `evidencePackHash`; only the optional pack signature covers it. `provenance.version` keeps its
+meaning: a metadata string, else the modification time.
 
 ## Data minimisation
 

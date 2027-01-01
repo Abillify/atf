@@ -39,6 +39,7 @@ describe("MCP search tool · pipeline parity with /v2/search", () => {
   const embedded: string[] = [];
   const rerankDocs: string[][] = [];
   const counted: string[] = [];
+  const searchOptions: unknown[] = [];
 
   beforeAll(async () => {
     const long = "wort ".repeat(2000);
@@ -54,10 +55,20 @@ describe("MCP search tool · pipeline parity with /v2/search", () => {
           ok: true,
           result: { allowedUsers: ["alice"], allowedGroups: [] },
         })),
-        search: vi.fn(async () => ({
-          ok: true,
-          result: [hit("a", long), hit("b", long)],
-        })),
+        search: vi.fn(async (...args: unknown[]) => {
+          searchOptions.push(args[20]);
+          return { ok: true, result: [
+              {
+                ...hit("a", long),
+                // Only present when the search asked for it, as in the store.
+                ...((args[20] as { documentVersions?: boolean } | undefined)?.documentVersions
+                  ? { revision_id: "r1", document_version: { label: "3.7.1", source: "explicit" } }
+                  : {}),
+              },
+              hit("b", long),
+            ],
+          };
+        }),
         resolveDocumentGroups: vi.fn(async () => ({ ok: true, result: new Map() })),
         lookupFigureUnits: vi.fn(async () => ({ ok: true, result: [] })),
       },
@@ -168,6 +179,47 @@ describe("MCP search tool · pipeline parity with /v2/search", () => {
       applied: true,
       fallbackReason: null,
     });
+  });
+
+  it("asks for document versions in v2 mode only, like /v2/search", async () => {
+    searchOptions.length = 0;
+    await client.callTool({ name: "search", arguments: { query: "miete" } });
+    await client.callTool({
+      name: "search",
+      arguments: { query: "miete", identifier_search: true },
+    });
+    await client.callTool({
+      name: "search",
+      arguments: { query: "miete", granularity: "chunk" },
+    });
+    await client.callTool({
+      name: "search",
+      arguments: { query: "miete", granularity: "chunk", identifier_search: false },
+    });
+    expect(searchOptions).toEqual([
+      undefined,
+      { identifierList: true },
+      { identifierList: true, documentVersions: true },
+      { documentVersions: true },
+    ]);
+  });
+
+  it("verified_evidence_pack asks for and returns the stored document version", async () => {
+    searchOptions.length = 0;
+    const res = (await client.callTool({
+      name: "verified_evidence_pack",
+      arguments: { query: "miete" },
+    })) as { isError?: boolean; content: Array<{ type: string; text?: string }> };
+    const text = res.content.find((c) => c.type === "text")?.text ?? "{}";
+    expect(res.isError, text).not.toBe(true);
+    expect(searchOptions).toEqual([{ documentVersions: true }]);
+    const pack = JSON.parse(text) as {
+      evidence: Array<{ provenance: Record<string, unknown> }>;
+    };
+    expect(pack.evidence.map((e) => e.provenance.documentVersion)).toEqual([
+      { label: "3.7.1", source: "explicit" },
+      undefined,
+    ]);
   });
 
   it("fits the rerank inputs through the tokenizer when one is wired", async () => {

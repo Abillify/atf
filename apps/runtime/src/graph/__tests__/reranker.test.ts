@@ -105,6 +105,18 @@ describe("parseVectorSearchResults", () => {
     expect(parseVectorSearchResults({ foo: 1 })).toEqual([]);
   });
 
+  test("takes the string version of a v2 hit and ignores version_info", () => {
+    const hit = { id: "1", title: "A", content: "c", score: 0.5 };
+    const version_info = { label: "3.7.1", date: "2026-12-31", source: "explicit" };
+    const [versioned, plain] = parseVectorSearchResults(
+      mcpContent([{ ...hit, version: "3.7.1", version_info }, hit]),
+    );
+    expect(versioned?.version).toBe("3.7.1");
+    expect(plain?.version).toBeUndefined();
+    // Apart from the version, both chunks parse identically.
+    expect({ ...versioned, version: undefined }).toEqual({ ...plain, version: undefined } as never);
+  });
+
   test("parses v2 provenance: section_path, pages, figure_kind, caption, assets (Req 16.4)", () => {
     const out = parseVectorSearchResults(
       mcpContent([

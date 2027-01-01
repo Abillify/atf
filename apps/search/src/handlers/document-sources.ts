@@ -130,8 +130,14 @@ export function createDocumentSourceHandlers(
         const raw = (req.params as { ref?: string }).ref;
         // Canonicalize like the identify ingress so the lookup matches the
         // canonical reference the source rows are stored under.
-        const reference =
-          typeof raw === "string" ? normalizeReference(decodeURIComponent(raw)) : "";
+        let reference: string;
+        try {
+          reference = typeof raw === "string" ? normalizeReference(decodeURIComponent(raw)) : "";
+        } catch {
+          // Malformed percent-encoding (URIError), as on the revision routes.
+          res.status(400).json({ error: "The document reference is not valid percent-encoding" });
+          return;
+        }
         if (reference === "" || reference === "/") {
           res.status(400).json({ error: "A document reference is required" });
           return;

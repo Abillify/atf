@@ -17,7 +17,7 @@ import type { Metadata } from "./metadata.js";
 import { BINARY_CANDIDATE_HARD_CAP, HYBRID_CANDIDATE_HARD_CAP, buildBinaryDenseQuery, buildDenseQuery, buildFtsQuery, buildHybridQuery, candidatePoolSize, type LexicalRanker } from "./query-builder.js";
 import { sparseVectorToPg, type SparseVector } from "./sparse-embedding-client.js";
 import { toBinaryString } from "./vector-utils.js";
-import { annotatePartialRevisions, escapeLikeLiteral, lookupIdentifierUnitIds, normalizePathPrefix } from "./pg-helpers.js";
+import { annotatePartialRevisions, escapeLikeLiteral, loadRevisionVersions, lookupIdentifierUnitIds, normalizePathPrefix } from "./pg-helpers.js";
 import type { ChunkInfo, PostgresResponse, SearchCursor, SearchExecutionPlan, SearchFilter, SearchOptions, SearchResult } from "./pg-types.js";
 
 import type { PgFactoryCtx } from "./pg-factory-ctx.js";
@@ -450,6 +450,22 @@ export function createSearchMethods(ctx: PgFactoryCtx) {
                   sr.evidence.revision_state = "partial";
                   sr.evidence.pages_available = info.pagesAvailable;
                 }
+              }
+            }
+            // v2 only: the stored document version, resolved once for all
+            // distinct revisions in this same tenant transaction.
+            if (searchOptions?.documentVersions === true) {
+              const versions = await loadRevisionVersions(
+                client,
+                scope.tenantId,
+                collection,
+                revisionIds,
+              );
+              for (const sr of searchResults) {
+                const version = sr.revision_id
+                  ? versions.get(sr.revision_id)
+                  : undefined;
+                if (version) sr.document_version = version;
               }
             }
           }

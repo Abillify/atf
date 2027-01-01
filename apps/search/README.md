@@ -89,6 +89,10 @@ The response is `{ results: [...] }`. Each hit carries `score`, `unit_id`, `unit
   `parent_unit_id`, for walking the document in reading order.
 - `evidence`: citation coordinates such as `chunk_id`, `block_ids`, `char_start`/`char_end`,
   `page_start`/`page_end`, `bbox`, `figure_refs`.
+- `version` and `version_info` (`{ label?, date?, source }`): the document version stored with the
+  hit's revision. `version` is the label, else the date. Hits ingested without a revision use a
+  `version` or `document_version` string from their metadata and carry no `version_info`. Both
+  fields are absent when no version is known. The MCP `search` tool returns them in v2 mode.
 - `revision_state: "partial"` with `pages_available` when the hit comes from a still-growing
   progressive revision, and `group` when `group_by` merged hits.
 
@@ -145,6 +149,7 @@ Extract's emitter writes documents through these routes (the OpenAPI document ha
 | `POST /v2/documents/{ref}/revisions/{rev}/heartbeat` | Extend the TTL of an uncommitted revision |
 | `DELETE /v2/documents/{ref}/revisions/{rev}` | Abort and clean up |
 | `POST /v2/sources/identify` | Register an ingest's source; answers `new`, `new_version` or `duplicate` and the canonical reference |
+| `GET /v2/documents/{ref}` | The revision search serves now: `reference`, `revisionId`, `status` and, when stored, `version` (`{ label?, date?, source }`). 404 `DOCUMENT_NOT_FOUND` without a revision (v1 ingest) or without read access |
 | `GET /v2/documents/{ref}/sources` | Every source of a document, indexed ones and skipped duplicates |
 
 Behaviour worth knowing:

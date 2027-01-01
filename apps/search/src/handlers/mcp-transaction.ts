@@ -305,6 +305,7 @@ export function registerTransactionTools(opts: McpToolContext): void {
           sparseApplied = plan.sparseApplied;
         },
         parseRfc3339DateTime(valid_at),
+        { documentVersions: true },
       );
       if (!result.ok) {
         logger.warn({ error: result.error }, "[MCP] Evidence Pack retrieval failed");

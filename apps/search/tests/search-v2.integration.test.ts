@@ -11,15 +11,21 @@
  *     section_path (array-prefix);
  *   - PostgresClient.lookupFigureUnits resolves referenced figures within a
  *     document, honouring tenant/ACL/visibility (never leaks a foreign document
- *     or a row the caller's ACL forbids).
+ *     or a row the caller's ACL forbids);
+ *   - `/v2/search` names the stored document version of every hit, with one
+ *     query per search and never the version of another tenant.
  *
  * Self-skips when TEST_POSTGRES_URL is unset (matching the other DB suites).
  *
  *   TEST_POSTGRES_URL=postgres://user:pw@localhost:5432/db npx vitest run
  */
 
-import { beforeAll, afterAll, describe, expect, it } from "vitest";
-import { Pool } from "pg";
+import { createHash } from "node:crypto";
+import express from "express";
+import request from "supertest";
+import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
+import type { DocumentVersion } from "@atf/extract-contract";
+import { Client, Pool } from "pg";
 import { pino } from "pino";
 import {
 	createPostgresClient,
@@ -29,6 +35,11 @@ import {
 import { collectionTableName } from "../src/collection-ddl.js";
 import { UNIT_FILTER_V2, type UnitFilterV2 } from "../src/metadata.js";
 import type { AccessScope } from "../src/access-scope.js";
+import { createBatchWorker } from "../src/batch-worker.js";
+import type { EmbeddingClient } from "../src/embedding-client.js";
+import { createSearchHandler } from "../src/handlers/search.js";
+import { createSearchV2Handler } from "../src/handlers/search-v2.js";
+import { createRevisionStore, type RevisionStore } from "../src/revision-store.js";
 
 const CONNECTION = process.env.TEST_POSTGRES_URL;
 const describeIfPg = CONNECTION ? describe : describe.skip;
@@ -340,3 +351,277 @@ describeIfPg(
 		});
 	},
 );
+
+describeIfPg("/v2/search document version · real postgres", () => {
+	const tenantA = `${TENANT}-ver-a`;
+	const tenantB = `${TENANT}-ver-b`;
+	const collection = `v2ver_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+	const vector = new Array<number>(VECTOR_SIZE).fill(0.1);
+	const embedding: EmbeddingClient = {
+		embed: async () => ({ ok: true, result: { vector } }),
+		embedBatch: async (texts: string[]) => ({
+			ok: true,
+			result: { vectors: texts.map(() => vector) },
+		}),
+	};
+	type Hit = Record<string, unknown> & { base_ref: string };
+	let pool: Pool;
+	let pg: PostgresClient;
+	let store: RevisionStore;
+
+	async function ingest(
+		tenantId: string,
+		reference: string,
+		text: string,
+		version?: DocumentVersion,
+	): Promise<string> {
+		const created = await store.createRevision({
+			tenantId,
+			collection,
+			reference,
+			ttlMs: 60_000,
+		});
+		if (!created.ok) throw new Error(`create failed: ${created.error.code}`);
+		const { revisionId } = created.result.revision;
+		const records = [
+			{
+				type: "document.begin",
+				contract: "atf-extract/2.1.0",
+				reference,
+				source: {
+					filename: reference,
+					mimeType: "application/pdf",
+					bytes: 1,
+					sha256: "a".repeat(64),
+				},
+				pipeline: { extractor: "test" },
+				pageCount: 1,
+				...(version ? { version } : {}),
+			},
+			{
+				type: "page",
+				page: 1,
+				size: { wPt: 595, hPt: 842 },
+				class: "text",
+				blocks: [{ type: "paragraph", id: "p1-b1", page: 1, text }],
+				assets: [],
+				warnings: [],
+			},
+			{ type: "document.end", reference, pageCount: 1 },
+		];
+		for (const [seq, record] of records.entries()) {
+			const body = Buffer.from(`${JSON.stringify(record)}\n`);
+			const staged = await store.stageBatch({
+				tenantId,
+				collection,
+				revisionId,
+				seq,
+				body,
+				contentDigest: createHash("sha256").update(body).digest("hex"),
+				ttlMs: 60_000,
+			});
+			if (!staged.ok) throw new Error(`stage failed: ${staged.error.code}`);
+		}
+		const worker = createBatchWorker(pool, embedding, {
+			intervalMs: 0,
+			onlyTenantId: tenantId,
+		});
+		await worker.drain();
+		worker.stop();
+		const committed = await store.finalCommit({
+			tenantId,
+			collection,
+			revisionId,
+		});
+		if (!committed.ok) throw new Error(`commit failed: ${committed.error.code}`);
+		return revisionId;
+	}
+
+	function app(tenantId: string) {
+		const server = express();
+		server.use(express.json(), express.text());
+		server.use((req, res, next) => {
+			(req as typeof req & { principal: unknown }).principal = {
+				userId: undefined,
+				userGroups: undefined,
+				tenantId,
+				source: "service",
+			};
+			res.locals.collection = collection;
+			next();
+		});
+		const reranker = {
+			rerank: async (_query: string, documents: string[]) => ({
+				ok: true,
+				result: documents.map((_d, index) => ({ index, score: 0.5 + index / 100 })),
+			}),
+		};
+		server.post(
+			"/v2/search",
+			createSearchV2Handler(embedding, pg, logger, {
+				rerankerClient: reranker,
+			} as never),
+		);
+		server.post("/search", createSearchHandler(embedding, pg, logger));
+		return server;
+	}
+
+	async function hits(
+		tenantId: string,
+		body: Record<string, unknown> = {},
+	): Promise<Map<string, Hit>> {
+		const res = await request(app(tenantId))
+			.post("/v2/search")
+			.set("x-collection", collection)
+			.send({ query: "Wartungshandbuch", limit: 20, ...body });
+		expect(res.status, JSON.stringify(res.body)).toBe(200);
+		return new Map((res.body.results as Hit[]).map((h) => [h.base_ref, h]));
+	}
+
+	const v371: DocumentVersion = {
+		label: "3.7.1",
+		date: "2026-12-31",
+		source: "explicit",
+	};
+	const dated: DocumentVersion = { date: "2025-06-01", source: "page_date" };
+
+	beforeAll(async () => {
+		pool = new Pool({ connectionString: CONNECTION });
+		store = createRevisionStore(pool);
+		await store.ensureSchema();
+		pg = createPostgresClient({
+			connectionString: CONNECTION ?? "",
+			logger,
+			statsFlushIntervalMs: 3_600_000,
+		});
+		expect((await pg.ensureCollection(collection, VECTOR_SIZE)).ok).toBe(true);
+		await ingest(tenantA, "/v/labelled.pdf", "Wartungshandbuch Pumpe", v371);
+		await ingest(tenantA, "/v/dated.pdf", "Wartungshandbuch Motor", dated);
+		await ingest(tenantA, "/v/none.pdf", "Wartungshandbuch Ventil");
+	}, 60_000);
+
+	afterAll(async () => {
+		await pg?.deleteCollection(collection).catch(() => {});
+		for (const table of [
+			"vs_ingest_batches",
+			"vs_segments",
+			"vs_document_revisions",
+			"vs_revisions",
+			"vs_document_sources",
+			"vs_document_groups",
+		]) {
+			await pool
+				?.query(`DELETE FROM ${table} WHERE tenant_id = ANY($1)`, [
+					[tenantA, tenantB],
+				])
+				.catch(() => {});
+		}
+		await pg?.close();
+		await pool?.end();
+	});
+
+	function expectVersions(page: Map<string, Hit>): void {
+		expect([...page.keys()].sort()).toEqual([
+			"/v/dated.pdf",
+			"/v/labelled.pdf",
+			"/v/none.pdf",
+		]);
+		expect(page.get("/v/labelled.pdf")).toMatchObject({
+			version: "3.7.1",
+			version_info: v371,
+		});
+		expect(page.get("/v/dated.pdf")?.version).toBe("2025-06-01");
+		expect(page.get("/v/dated.pdf")?.version_info).toEqual(dated);
+		expect(page.get("/v/none.pdf")).not.toHaveProperty("version");
+		expect(page.get("/v/none.pdf")).not.toHaveProperty("version_info");
+	}
+
+	it.each([
+		["hybrid", { hybrid: true }],
+		["dense", { hybrid: false }],
+		["identifier filter off", { hybrid: true, identifier_search: false }],
+		["rerank", { rerank: true }],
+		["group_by document", { group_by: "document" }],
+		["group_by section", { group_by: "section" }],
+		["expand document", { expand: "document" }],
+		["rerank + group + expand", { rerank: true, group_by: "document", expand: "page" }],
+	])("names each document's own version: %s", async (_name, body) => {
+		expectVersions(await hits(tenantA, body));
+	});
+
+	it("loads the versions of a page with a single query", async () => {
+		const spy = vi.spyOn(Client.prototype, "query");
+		try {
+			expect((await hits(tenantA)).size).toBe(3);
+			const lookups = spy.mock.calls.filter((call) =>
+				String(call[0]).includes("document_info->'version'"),
+			);
+			expect(lookups).toHaveLength(1);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("leaves the v1 /search response without the version", async () => {
+		const res = await request(app(tenantA))
+			.post("/search")
+			.set("x-collection", collection)
+			.set("content-type", "text/plain")
+			.send("Wartungshandbuch");
+		expect(res.status, JSON.stringify(res.body)).toBe(200);
+		expect(res.body.results).toHaveLength(3);
+		for (const result of res.body.results) {
+			expect(result).not.toHaveProperty("document_version");
+			expect(result).not.toHaveProperty("version");
+			expect(result).not.toHaveProperty("version_info");
+		}
+	});
+
+	it("names the new version once a new revision is committed", async () => {
+		const reference = "/n/switch.pdf";
+		const find = { query: "Umschalttest", hybrid: true };
+		await ingest(tenantA, reference, "Umschalttest alt", {
+			label: "1.0",
+			source: "explicit",
+		});
+		expect((await hits(tenantA, find)).get(reference)?.version).toBe("1.0");
+		await ingest(tenantA, reference, "Umschalttest neu", {
+			label: "1.1",
+			source: "explicit",
+		});
+		const hit = (await hits(tenantA, find)).get(reference);
+		expect(hit?.version).toBe("1.1");
+		expect(hit?.content).toContain("Umschalttest neu");
+	});
+
+	it("never returns another tenant's version, even for the same revision id", async () => {
+		const own = await ingest(tenantB, "/b/own.pdf", "Wartungshandbuch B");
+		await ingest(tenantB, "/b/versioned.pdf", "Wartungshandbuch B2", {
+			label: "B-9",
+			source: "explicit",
+		});
+		// Tenant A (and another collection of tenant B) hold a versioned row under
+		// the revision id of tenant B's unversioned document. The primary key
+		// allows it, and the superuser test role bypasses RLS, so only the
+		// explicit tenant + collection predicate separates them.
+		for (const [tenantId, col] of [
+			[tenantA, collection],
+			[tenantB, `${collection}_other`],
+		]) {
+			await pool.query(
+				`INSERT INTO vs_revisions (tenant_id, collection, revision_id, reference, status, document_info)
+				 VALUES ($1, $2, $3, '/x/foreign.pdf', 'committed', $4::jsonb)`,
+				[
+					tenantId,
+					col,
+					own,
+					JSON.stringify({ version: { label: "FOREIGN", source: "explicit" } }),
+				],
+			);
+		}
+		const page = await hits(tenantB);
+		expect([...page.keys()].sort()).toEqual(["/b/own.pdf", "/b/versioned.pdf"]);
+		expect(page.get("/b/own.pdf")).not.toHaveProperty("version");
+		expect(page.get("/b/versioned.pdf")?.version).toBe("B-9");
+	});
+});

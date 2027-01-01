@@ -491,15 +491,18 @@ export function registerSearchTool(opts: McpToolContext): void {
             ftsOnly: false,
             pathPrefix: path_prefix,
             validAt: parseRfc3339DateTime(valid_at),
-            // Identifier RRF list only in v2 mode / on explicit request (Req 13.7).
-            searchOptions: identifierList
-              ? {
-                  identifierList: true,
-                  ...(explicitIdentifier
-                    ? { identifiers: [explicitIdentifier] }
-                    : {}),
-                }
-              : undefined,
+            // Identifier RRF list only in v2 mode / on explicit request (Req
+            // 13.7); the document version only for the v2 hit fields.
+            searchOptions:
+              identifierList || v2Requested
+                ? {
+                    ...(identifierList ? { identifierList: true } : {}),
+                    ...(identifierList && explicitIdentifier
+                      ? { identifiers: [explicitIdentifier] }
+                      : {}),
+                    ...(v2Requested ? { documentVersions: true } : {}),
+                  }
+                : undefined,
             logSparseFailure: false,
             rerank: { active: rerankActive, tokenCounter },
             documentGroups: true,
@@ -651,6 +654,8 @@ export function registerSearchTool(opts: McpToolContext): void {
                 evidence: v2.evidence ?? null,
                 ...(v2.assets ? { assets: v2.assets } : {}),
                 ...(v2.group ? { group: v2.group } : {}),
+                ...(v2.version ? { version: v2.version } : {}),
+                ...(v2.version_info ? { version_info: v2.version_info } : {}),
                 ...(v2.revision_state
                   ? { revision_state: v2.revision_state }
                   : {}),

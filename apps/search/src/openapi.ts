@@ -217,6 +217,7 @@ const REVISION_ERROR_CODES = [
   "INCOMPATIBLE_EXTRACT_CONTRACT",
   "INVALID_CONTENT_DIGEST",
   "CONTENT_DIGEST_MISMATCH",
+  "DOCUMENT_NOT_FOUND",
   "REVISION_NOT_FOUND",
   "REVISION_NOT_EXTENDABLE",
   "REVISION_REFERENCE_MISMATCH",
@@ -2968,6 +2969,74 @@ export function buildOpenApiSpec(serverUrl: string) {
           },
         },
       },
+      "/v2/documents/{ref}": {
+        get: {
+          tags: ["Revisions v2"],
+          operationId: "getDocumentCurrentRevision",
+          summary: "The current revision of a document",
+          description:
+            "The revision search serves for the document: its id, status and stored version. " +
+            "During an ingest it names the previous revision until the final commit has switched. " +
+            "Documents ingested through the v1 API have no revision and answer 404, as does a " +
+            "document whose row ACL does not admit the caller.",
+          parameters: [
+            {
+              name: "ref",
+              in: "path",
+              required: true,
+              description: "URL-encoded document reference.",
+              schema: { type: "string" },
+            },
+            {
+              name: "X-Collection",
+              in: "header",
+              required: false,
+              schema: { type: "string" },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "The current revision",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    required: ["reference", "revisionId", "status"],
+                    properties: {
+                      reference: { type: "string" },
+                      revisionId: { type: "string" },
+                      status: {
+                        type: "string",
+                        description:
+                          "`committed`, or `partial` while a first progressive revision is still growing.",
+                      },
+                      version: {
+                        type: "object",
+                        description:
+                          "The stored version; has a label, a date or both. Absent when none is stored.",
+                        required: ["source"],
+                        properties: {
+                          label: { type: "string" },
+                          date: { type: "string" },
+                          source: { type: "string" },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            "400": { description: "Missing or malformed document reference" },
+            "401": { description: "Unauthenticated" },
+            "403": { description: "Not authorized for the tenant/collection" },
+            "404": revisionError(
+              "No current revision, or the caller may not read the document. An unknown collection answers `COLLECTION_NOT_FOUND`.",
+              ["DOCUMENT_NOT_FOUND"],
+            ),
+            "503": revisionError("Database unreachable; retry.", REVISION_503),
+          },
+        },
+      },
       "/v2/documents/{ref}/sources": {
         get: {
           tags: ["Revisions v2"],
@@ -3003,6 +3072,7 @@ export function buildOpenApiSpec(serverUrl: string) {
                 },
               },
             },
+            "400": { description: "Missing or malformed document reference" },
             "401": { description: "Unauthenticated" },
             "403": { description: "Not authorized for the tenant/collection" },
             "503": revisionError("Database unreachable; retry.", REVISION_503),
@@ -3503,6 +3573,35 @@ export function buildOpenApiSpec(serverUrl: string) {
                               },
                             },
                             evidence: { type: "object" },
+                            version: {
+                              type: "string",
+                              description:
+                                "Version of the document the hit comes from: the stored label, else the stored date. Hits ingested without a revision (v1) use a `version` or `document_version` string from their metadata. Absent when no version is known.",
+                            },
+                            version_info: {
+                              type: "object",
+                              description:
+                                "The version stored with the hit's revision; has a label, a date or both. Absent when none is stored.",
+                              required: ["source"],
+                              properties: {
+                                label: { type: "string" },
+                                date: {
+                                  type: "string",
+                                  description:
+                                    "`YYYY-MM-DD` or RFC 3339.",
+                                },
+                                source: {
+                                  type: "string",
+                                  enum: [
+                                    "explicit",
+                                    "page_label",
+                                    "page_date",
+                                    "llm",
+                                    "source_modified",
+                                  ],
+                                },
+                              },
+                            },
                             revision_state: {
                               type: "string",
                               enum: ["partial"],

@@ -34,7 +34,7 @@ import {
   isCompatibleContract,
   parseContractId,
 } from "@atf/extract-contract";
-import { rowAclForRevision, type AccessScope } from "../access-scope.js";
+import { rowAclAllows, rowAclForRevision, type AccessScope } from "../access-scope.js";
 import type { CollectionAcl } from "../collection-access.js";
 import type { RevisionScope, RevisionStore } from "../revision-store.js";
 import { readHeader } from "../header-utils.js";
@@ -79,8 +79,14 @@ function resolveScope(
   // the source/group rows — is stored in the same form reads look it up in
   // (see normalizeReference). Without this, a producer that omits the leading
   // slash indexes a document the folder browser cannot list.
-  const reference =
-    typeof rawRef === "string" ? normalizeReference(decodeURIComponent(rawRef)) : "";
+  let reference: string;
+  try {
+    reference = typeof rawRef === "string" ? normalizeReference(decodeURIComponent(rawRef)) : "";
+  } catch {
+    // Malformed percent-encoding (URIError) is the caller's mistake, not a 500.
+    res.status(400).json({ error: "The document reference is not valid percent-encoding" });
+    return null;
+  }
   if (reference === "" || reference === "/") {
     res.status(400).json({ error: "A document reference is required" });
     return null;
@@ -153,6 +159,7 @@ export function createRevisionHandlers(
 ): {
   create: RequestHandler;
   putBatch: RequestHandler;
+  getDocument: RequestHandler;
   getState: RequestHandler;
   commitSegment: RequestHandler;
   commit: RequestHandler;
@@ -251,6 +258,31 @@ export function createRevisionHandlers(
           return;
         }
         res.status(200).json(result.result);
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    // GET /v2/documents/{ref}
+    getDocument: async (req, res, next) => {
+      try {
+        const resolved = resolveScope(req, res);
+        if (!resolved) return;
+        const result = await store.getCurrentRevision(resolved.scope);
+        if (!result.ok) {
+          res.status(result.error.status).json({ error: result.error.message, code: result.error.code });
+          return;
+        }
+        const current = result.result;
+        const { accessScope } = res.locals as { accessScope: AccessScope };
+        // One answer for "missing" and "not readable": the route must not
+        // reveal that a document exists.
+        if (!current || !rowAclAllows(accessScope, current.acl)) {
+          res.status(404).json({ error: "document has no current revision", code: "DOCUMENT_NOT_FOUND" });
+          return;
+        }
+        const { acl: _acl, ...body } = current;
+        res.status(200).json(body);
       } catch (error) {
         next(error);
       }

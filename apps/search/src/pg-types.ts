@@ -13,6 +13,7 @@ import type pino from "pino";
 import type { PoolClient } from "pg";
 import type { AccessScope } from "./access-scope.js";
 import type { CollectionAcl } from "./collection-access.js";
+import type { DocumentVersion } from "@atf/extract-contract";
 import type { DocumentGroup } from "./document-identity.js";
 import type { ExpandMode, ExpansionUnit } from "./expansion.js";
 import type { Metadata } from "./metadata.js";
@@ -39,6 +40,13 @@ export interface SearchOptions {
    * query text; they do not need to match a recognizer class.
    */
   identifiers?: string[];
+  /**
+   * Load the stored version of every hit's revision into
+   * {@link SearchResult.document_version} (one extra query per search). Only
+   * v2 hits and the evidence pack set it: v1 `/search` serialises `SearchResult` as is, so an
+   * unconditional field would change its response. Default: false.
+   */
+  documentVersions?: boolean;
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -348,6 +356,12 @@ export interface SearchResult {
    * rows, whose version is part of `reference` (`doc_v2_chunk_3`).
    */
   revision_id?: string;
+  /**
+   * The stored version of the hit's revision (`vs_revisions.document_info`).
+   * Set only when the search asked for it (`SearchOptions.documentVersions`)
+   * and the revision has a version.
+   */
+  document_version?: DocumentVersion;
   /**
    * `partial` when the hit comes from a partially-visible `progressive` revision
    * (Requirement 6.4). Mirrors `evidence.revision_state`. Absent otherwise.

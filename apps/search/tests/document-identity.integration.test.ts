@@ -41,6 +41,7 @@ import {
 } from "../src/document-identity.js";
 import type { AccessScope } from "../src/access-scope.js";
 import { createDocumentSourceHandlers } from "../src/handlers/document-sources.js";
+import { createRevisionHandlers } from "../src/handlers/revisions.js";
 
 const CONNECTION = process.env.TEST_POSTGRES_URL;
 const describeIfPg = CONNECTION ? describe : describe.skip;
@@ -440,6 +441,134 @@ describeIfPg("document identity · real postgres", () => {
     });
   });
 
+  describe("GET /v2/documents/{ref}", () => {
+    const user = (userId: string): AccessScope => ({
+      ...scope,
+      principal: { userId, userGroups: [], scopes: [], source: "asserted" },
+      userId,
+      service: false,
+    });
+
+    async function current(reference: string, as: AccessScope | null = scope) {
+      const a = express();
+      a.use((_req, res, next) => {
+        if (as) res.locals.accessScope = as;
+        res.locals.resolvedCollection = collection;
+        next();
+      });
+      a.get("/v2/documents/:ref", createRevisionHandlers(store, { revisionTtlMs: 60_000, logger }).getDocument);
+      const res = await request(a).get(`/v2/documents/${encodeURIComponent(reference)}`);
+      return { status: res.status, body: res.body };
+    }
+    const missing = {
+      status: 404,
+      body: { error: "document has no current revision", code: "DOCUMENT_NOT_FOUND" },
+    };
+
+    it("names the live revision and version, before and after a switch", async () => {
+      const reference = "/cur/doc.pdf";
+      const first = { label: "1.0", date: "2026-01-01", source: "explicit" as const };
+      const v1 = await ingest({ reference, text: "aktuell eins", version: first });
+      expect(await current(reference)).toEqual({
+        status: 200,
+        body: { reference, revisionId: v1.revisionId, status: "committed", version: first },
+      });
+
+      // A staged but uncommitted revision is not live.
+      const open = await store.createRevision({ tenantId: TENANT, collection, reference, ttlMs: 60_000 });
+      expect(open.ok).toBe(true);
+      expect((await current(reference)).body.revisionId).toBe(v1.revisionId);
+
+      const v2 = await ingest({ reference, text: "aktuell zwei", version: { label: "2.0", source: "explicit" } });
+      expect((await current(reference)).body).toMatchObject({
+        revisionId: v2.revisionId,
+        version: { label: "2.0" },
+      });
+
+      // An older version arriving late does not become the live one.
+      await ingest({ reference, text: "aktuell alt", version: { label: "1.5", source: "explicit" } });
+      expect((await current(reference)).body.revisionId).toBe(v2.revisionId);
+
+      // The route agrees with search.
+      expect((await searchTerm("aktuell")).map((r) => r.revision_id)).toEqual([v2.revisionId]);
+    });
+
+    it("omits version when none is stored and canonicalises the reference", async () => {
+      const { revisionId } = await ingest({ reference: "/cur/ohne.pdf", text: "ohne version" });
+      expect((await current("cur/ohne.pdf")).body).toEqual({
+        reference: "/cur/ohne.pdf",
+        revisionId,
+        status: "committed",
+      });
+    });
+
+    it("answers an unreadable document exactly like a missing one", async () => {
+      const reference = "/cur/geheim.pdf";
+      await ingest({ reference, text: "nur anna", acl: { allowedUsers: ["anna"], allowedGroups: [] } });
+      const allowed = await current(reference, user("anna"));
+      expect(allowed.status).toBe(200);
+      expect(allowed.body).not.toHaveProperty("acl");
+      expect(await current(reference, user("bob"))).toEqual(missing);
+      expect(await current("/cur/gibt-es-nicht.pdf")).toEqual(missing);
+    });
+
+    it("is scoped to the tenant and requires one", async () => {
+      expect((await current("/cur/doc.pdf")).status).toBe(200);
+      expect(await current("/cur/doc.pdf", { ...scope, tenantId: `${TENANT}-other` })).toEqual(missing);
+      expect((await current("/cur/doc.pdf", null)).status).toBe(403);
+    });
+
+    it("answers 404 after the document is deleted and while only a draft exists", async () => {
+      const reference = "/cur/weg.pdf";
+      const draft = await store.createRevision({ tenantId: TENANT, collection, reference, ttlMs: 60_000 });
+      expect(draft.ok).toBe(true);
+      expect(await current(reference)).toEqual(missing);
+      await ingest({ reference, text: "bald weg" });
+      expect((await current(reference)).status).toBe(200);
+      expect(await pg.delete({}, collection, scope, reference)).toMatchObject({ ok: true });
+      expect(await current(reference)).toEqual(missing);
+    });
+
+    it("reports a first progressive revision as partial", async () => {
+      const reference = "/cur/wachsend.pdf";
+      const created = await store.createRevision({
+        tenantId: TENANT, collection, reference, ttlMs: 60_000, visibility: "progressive",
+      });
+      if (!created.ok) throw new Error(created.error.code);
+      const { revisionId } = created.result.revision;
+      const version = { label: "0.9", source: "explicit" };
+      const records = [
+        {
+          type: "document.begin", contract: "atf-extract/2.1.0", reference, version, pageCount: 2,
+          source: { filename: reference, mimeType: "application/pdf", bytes: 1, sha256: "a".repeat(64) },
+          pipeline: { extractor: "test" },
+        },
+        {
+          type: "page", page: 1, size: { wPt: 595, hPt: 842 }, class: "text", assets: [], warnings: [],
+          blocks: [{ type: "paragraph", id: "p1-b1", page: 1, text: "wachsend seite eins" }],
+        },
+      ];
+      for (const [seq, record] of records.entries()) {
+        const { body, digest } = ndjson(record);
+        const staged = await store.stageBatch({
+          tenantId: TENANT, collection, revisionId, seq, body, contentDigest: digest, ttlMs: 60_000,
+        });
+        expect(staged.ok).toBe(true);
+      }
+      await drain();
+      expect(await current(reference)).toEqual(missing);
+      const segment = await store.commitSegment({
+        tenantId: TENANT, collection, revisionId, reference, segment: 0, pages: { from: 1, to: 1 },
+      });
+      expect(segment).toMatchObject({ ok: true });
+      expect((await current(reference)).body).toEqual({ reference, revisionId, status: "partial", version });
+    });
+
+    it("rejects a reference with malformed percent-encoding", async () => {
+      expect((await current("/cur/100%.pdf")).status).toBe(400);
+    });
+  });
+
   describe("HTTP routes", () => {
     function app(withTenant = true) {
       const handlers = createDocumentSourceHandlers(pool, { identity: DEFAULT_IDENTITY_OPTIONS, logger });
@@ -474,6 +603,12 @@ describeIfPg("document identity · real postgres", () => {
 
       const noTenant = await request(app(false)).post("/v2/sources/identify").send({});
       expect(noTenant.status).toBe(403);
+    });
+
+    it("rejects a sources reference with malformed percent-encoding", async () => {
+      const res = await request(app()).get(`/v2/documents/${encodeURIComponent("/hb/100%.pdf")}/sources`);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain("percent-encoding");
     });
 
     it("lists a document's sources, duplicates included", async () => {

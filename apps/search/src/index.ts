@@ -1616,6 +1616,15 @@ export function createApp(
     documentSourceHandlers.identify,
   );
   app.get(
+    "/v2/documents/:ref",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
+    authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
+    authorizeRead,
+    collectionAccessHeader,
+    revisionHandlers.getDocument,
+  );
+  app.get(
     "/v2/documents/:ref/sources",
     authMiddleware,
     authorizeRead,

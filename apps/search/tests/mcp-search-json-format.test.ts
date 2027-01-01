@@ -17,7 +17,11 @@ const logger = pino({ level: "silent" });
 const principal = { userId: "alice", userGroups: [], source: "jwt" as const };
 const instant = new Date("2026-03-01T00:00:00.000Z");
 
-async function searchText(mcpPrettyJson: boolean | undefined): Promise<string> {
+async function searchText(
+  mcpPrettyJson: boolean | undefined,
+  args: Record<string, unknown> = {},
+  extra: Record<string, unknown> = {},
+): Promise<string> {
   const handlers = createMcpHandlers({
     embeddingClient: {
       embed: vi.fn(async () => ({ ok: true, result: { vector: [0.1, 0.2] } })),
@@ -41,6 +45,7 @@ async function searchText(mcpPrettyJson: boolean | undefined): Promise<string> {
             modified: instant,
             valid_from: null,
             effective_valid_from: instant,
+            ...extra,
           },
         ],
       })),
@@ -82,7 +87,7 @@ async function searchText(mcpPrettyJson: boolean | undefined): Promise<string> {
     );
     const res = (await client.callTool({
       name: "search",
-      arguments: { query: "lieferant" },
+      arguments: { query: "lieferant", ...args },
     })) as { content: Array<{ type: string; text?: string }> };
     return res.content.find((c) => c.type === "text")?.text ?? "";
   } finally {
@@ -103,5 +108,24 @@ describe("MCP search tool · JSON formatting", () => {
     const text = await searchText(true);
     expect(text).toContain('\n  "results"');
     expect(JSON.parse(text).count).toBe(1);
+  });
+
+  it("returns the document version in v2 mode only", async () => {
+    const stored = {
+      revision_id: "r1",
+      document_version: { label: "3.7.1", date: "2026-12-31", source: "explicit" },
+    };
+    const v2 = JSON.parse(await searchText(undefined, { include_assets: "none" }, stored));
+    expect(v2.results[0].version).toBe("3.7.1");
+    expect(v2.results[0].version_info).toEqual(stored.document_version);
+
+    // Legacy output is byte-identical with and without a stored version.
+    expect(await searchText(undefined, {}, stored)).toBe(await searchText(undefined));
+  });
+
+  it("omits the version fields in v2 mode when none is stored", async () => {
+    const v2 = JSON.parse(await searchText(undefined, { include_assets: "none" }));
+    expect(v2.results[0]).not.toHaveProperty("version");
+    expect(v2.results[0]).not.toHaveProperty("version_info");
   });
 });
