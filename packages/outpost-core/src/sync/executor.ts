@@ -527,7 +527,9 @@ export async function processItem(
       return { kind: "processed", outcome, isNewVersion: prev !== undefined };
     }
     const plan = planAfterHash(
-      item,
+      // The bytes at hand, not the listing, decide the upload path: a source
+      // may not know a size beforehand, or the file grew since.
+      { ...item, size: materialized.size },
       prev,
       materialized.sha256,
       ctx.limits,

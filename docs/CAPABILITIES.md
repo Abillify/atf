@@ -290,6 +290,11 @@ runs **locally** — the cloud never gets pull access to the source; the Outpost
   item permissions become the document access list: users by e-mail or UPN, groups through
   `aclGroupMap`. Sharing links are never adopted, and an item without a mappable user or
   group is skipped (and removed if synced before) instead of being ingested tenant-wide.
+- **Outline wiki (experimental).** The `outline` source reads the published pages of an
+  Outline wiki with an API token from a file. Collections the whole workspace can read get the
+  source's access list, which is mandatory; private collections get the groups they are shared
+  with through `aclGroupMap`, and one without a mapped group is skipped (and removed if synced
+  before). Every hit links to its page; linked files become documents of their own.
 - **Source access lists.** A source can carry a static `acl` (users and groups), and an
   adapter can supply one per item; the item list wins. Extract applies such a list as sent
   only to a token holding the scope `extract.acl.assign` and reports the outcome in the

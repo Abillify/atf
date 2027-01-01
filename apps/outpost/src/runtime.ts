@@ -24,6 +24,7 @@ import {
   createDropboxSource,
   createGdriveSource,
   createS3Source,
+  createOutlineSource,
   createSharepointSource,
   createTlsAgent,
   EXTRACT_API_TOKEN_KEY,
@@ -354,6 +355,25 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
             ...(src.exclude !== undefined ? { exclude: src.exclude } : {}),
           },
           { fetchImpl: sourceFetch, credential, clientId: appKey },
+        );
+      }
+      case "outline": {
+        const token = (await fsReadFile(src.tokenFile, "utf8")).trim();
+        if (token === "") throw new Error(`outline source ${src.id}: tokenFile ist leer`);
+        redactor.register(token);
+        return createOutlineSource(
+          {
+            id: src.id,
+            url: src.url,
+            token,
+            aclFromPermissions: src.aclFromPermissions,
+            attachments: src.attachments,
+            embedImages: src.embedImages,
+            ...(src.aclGroupMap !== undefined ? { aclGroupMap: src.aclGroupMap } : {}),
+            ...(src.include !== undefined ? { include: src.include } : {}),
+            ...(src.exclude !== undefined ? { exclude: src.exclude } : {}),
+          },
+          { fetchImpl: sourceFetch, logger },
         );
       }
       case "sharepoint": {

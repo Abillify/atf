@@ -22,6 +22,11 @@ releases:
 
 - **Outpost: duplicate detection per source.** `dedup: auto | exact | off` on a source
   replaces the fixed `auto`, which stays the default.
+- **Outpost: Outline wiki as a source (preview).** The `outline` source syncs the published
+  pages of an Outline wiki as Markdown, with title, breadcrumb, revision and a link back to the
+  page. Groups of private collections become the access list; a private collection without a
+  mapped group is never uploaded, and earlier copies are removed. Files linked from pages are
+  synced as documents, and `embedImages` sends the pages' images along.
 - **Outpost: title, tags, metadata and version per document.** A source adapter can supply
   them with each item; they are combined with the source's configured tags and metadata, and
   a change is sent to Extract even when the content is the same. For such documents a

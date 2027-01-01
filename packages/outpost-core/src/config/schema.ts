@@ -66,6 +66,13 @@ const sourceCommon = {
     .optional(),
 };
 
+/** A token must not travel in clear text, except on this machine. */
+function isHttpsOrLocal(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const { protocol, hostname } = new URL(value);
+  return protocol === "https:" || (protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(hostname));
+}
+
 export const sourceConfigSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("local"),
@@ -127,6 +134,40 @@ export const sourceConfigSchema = z.discriminatedUnion("type", [
       (s) => (s.driveId !== undefined) !== (s.siteUrl !== undefined && s.library !== undefined),
       {
         message: "sharepoint source: driveId OR siteUrl together with library is required",
+      },
+    ),
+  z
+    .object({
+      type: z.literal("outline"),
+      /** Address of the wiki, e.g. `https://wiki.example.com`. */
+      url: z.string().min(1),
+      /** Path to a file holding the API token (never the value). */
+      tokenFile: z.string().min(1),
+      /**
+       * Carry over the groups of private collections. Off: only collections the
+       * whole workspace can read are synced.
+       */
+      aclFromPermissions: z.boolean().default(true),
+      /** Outline group name or id → ACL group name; unmapped groups do not count. */
+      aclGroupMap: z.record(z.string(), z.string().min(1)).optional(),
+      /** Sync the files linked from pages as documents of their own. */
+      attachments: z.boolean().default(true),
+      /** Send the pages' images inside the file; Extract stores and describes them. */
+      embedImages: z.boolean().default(false),
+      ...sourceCommon,
+    })
+    .refine((s) => isHttpsOrLocal(s.url), {
+      message: "outline source: url must be an https address (http only for localhost)",
+    })
+    .refine(
+      (s) => {
+        // As the upload reads it: `acl` replaces the flat lists, blanks drop out.
+        const acl = s.acl ?? { users: s.allowedUsers, groups: s.allowedGroups };
+        return [...(acl.users ?? []), ...(acl.groups ?? [])].some((name) => name.trim() !== "");
+      },
+      {
+        message:
+          "outline source: acl (or allowedGroups/allowedUsers) is required; it applies to the collections the whole workspace can read",
       },
     ),
 ]);
