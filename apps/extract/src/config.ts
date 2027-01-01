@@ -376,7 +376,10 @@ export interface SearchTargetConfig {
   caCertFile: string | null;
   /** SEARCH_COLLECTION — target collection. */
   collection: string;
-  /** SEARCH_TIMEOUT_MS — per-request timeout. */
+  /**
+   * SEARCH_TIMEOUT_MS — per-request timeout. Also how long `POST /v1/ingest`
+   * waits for its job before it answers 202, there at most 240 s.
+   */
   timeoutMs: number;
 }
 

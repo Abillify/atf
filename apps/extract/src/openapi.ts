@@ -465,8 +465,9 @@ export function buildOpenApiSpec(
           "store, a v2 job is created, and its emitter streams the revision **and figure " +
           "assets** into Search. A small document is driven inline and answered **200** with " +
           "the completed result (the historical synchronous shape, now including `job_id` and " +
-          "`revision_id`); a large one is answered **202** with the job id to poll at " +
-          "`/v2/jobs/{id}`. Without a database the route falls back to the original " +
+          "`revision_id`); a large one, or one that is not finished within the wait time " +
+          "(`SEARCH_TIMEOUT_MS`, at most 240 s, queueing included), is answered **202** with the " +
+          "job id to poll at `/v2/jobs/{id}`. Without a database the route falls back to the original " +
           "synchronous convert→forward path.\n\n" +
           "`X-Allowed-Users` and `X-Allowed-Groups` may only *narrow* the caller's own " +
           "identity; they cannot widen it, unless the caller holds `extract.acl.assign` (or " +
@@ -663,7 +664,7 @@ export function buildOpenApiSpec(
           },
           "202": {
             description:
-              "Accepted (v2 job path, large document). The body carries the job id and a poll " +
+              "Accepted (v2 job path, large or not yet finished document). The body carries the job id and a poll " +
               "path; the Location header points at the job.",
             headers: aclAppliedHeader,
             content: {

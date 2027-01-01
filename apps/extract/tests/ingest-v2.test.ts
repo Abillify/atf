@@ -24,7 +24,7 @@ import { join } from "node:path";
 import express from "express";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createIngestV2Handler } from "../src/handlers/ingest-v2.js";
+import { createIngestV2Handler, syncIngestWaitMs } from "../src/handlers/ingest-v2.js";
 import { createUploadMiddleware } from "../src/upload.js";
 import { createFilesystemSourceStore, type SourceStore } from "../src/source-store.js";
 import { createFakeJobStore, type FakeJobStore } from "./job-store-fake.js";
@@ -319,6 +319,26 @@ describe("POST /v1/ingest · v2 wrapper", () => {
     expect(res.body.status).toBe("accepted");
     expect(typeof res.body.job_id).toBe("string");
     expect(res.body.poll).toBe(`/v2/jobs/${res.body.job_id}`);
+  });
+
+  it("returns 202 with the job id when the job is still queued after the wait", async () => {
+    // A background loop owns the queue (null) and never gets to this job.
+    const url = await buildApp(null, { syncTimeoutMs: 150 });
+
+    const res = await request(url)
+      .post("/v1/ingest")
+      .set("X-Reference", "busy.pdf")
+      .attach("document", PDF, { filename: "busy.pdf", contentType: "application/pdf" });
+
+    expect(res.status).toBe(202);
+    expect(res.headers["location"]).toBe(`/v2/jobs/${res.body.job_id}`);
+    expect((await fakeStore.getJob(res.body.job_id))?.status).toBe("queued");
+  });
+
+  it("never waits longer than a Node client does, whatever timeout is configured", () => {
+    expect(syncIngestWaitMs(120_000)).toBe(120_000);
+    expect(syncIngestWaitMs(600_000)).toBe(240_000);
+    expect(syncIngestWaitMs(600_000)).toBeLessThan(300_000);
   });
 
   it("returns 502 when the job ends in a failed state", async () => {
