@@ -177,6 +177,8 @@ export interface OutlineStack {
     heading: Pick<HeadingBlock, "text" | "numbering">,
     page: number,
     lineHeight?: number,
+    /** The level the source itself states (Markdown `#`); wins over every signal. */
+    statedLevel?: number,
   ): { level: number; sectionId: string; closed: ClosedOutlineNode[] };
   /** The `sectionPath` currently in force: the open stack's titles. */
   currentPath(): string[];
@@ -251,10 +253,11 @@ export function createOutlineStack(
     heading: Pick<HeadingBlock, "text" | "numbering">,
     page: number,
     lineHeight?: number,
+    statedLevel?: number,
   ): { level: number; sectionId: string; closed: ClosedOutlineNode[] } {
     // Authoritative DOCX style level first, then the
     // numbering's dot-count, then the font-size proxy.
-    const hintLevel = hints.get(headingKey(heading.text));
+    const hintLevel = statedLevel ?? hints.get(headingKey(heading.text));
     const numLevel = numberingLevel(heading.numbering);
     const level = hintLevel ?? numLevel ?? levelFromHeight(lineHeight);
     // Remember WHERE the level came from so the finalize pass

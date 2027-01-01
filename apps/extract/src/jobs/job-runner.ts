@@ -76,7 +76,7 @@ import type { PreparedSource } from "./page-renderer.js";
 import type { SummaryClient } from "../summary/client.js";
 import { createSummaryGenerator, type SummaryGenerator } from "../summary/generator.js";
 import type { JobRunnerDeps } from "./job-runner-config.js";
-import { filenameOf } from "./job-runner-pages.js";
+import { filenameOf, sourceMimeTypeOf } from "./job-runner-pages.js";
 import { createEmit } from "./job-runner-emit.js";
 import { createNative } from "./job-runner-native.js";
 import { createDocpass } from "./job-runner-docpass.js";
@@ -340,12 +340,14 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
     if (identity.decision === "duplicate")
       return finishDuplicate(job, identity);
 
+    const sourceMimeType = sourceMimeTypeOf(job);
     let prepared: PreparedSource;
     try {
       prepared = await renderer.prepare({
         sourceSha256: job.source_sha256,
         filename: filenameOf(job),
         reference: job.reference,
+        ...(sourceMimeType !== undefined ? { declaredMimeType: sourceMimeType } : {}),
       });
     } catch (err) {
       logger.error({ jobId: job.id, err }, "Job source preparation failed");
@@ -377,7 +379,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
       }
     }
 
-    // ── native path: BPMN / chart-free XLSX (no model) ────────
+    // ── native path: BPMN / chart-free XLSX / e-mail / Markdown (no model) ────────
     if (prepared.native !== null) {
       try {
         if (reparseRequested) {
@@ -390,6 +392,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
           stageRunner,
           lease,
           cfg,
+          budget,
+          summaryGenerator,
         });
       } finally {
         await prepared.close();
@@ -622,9 +626,10 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
   const emit = createEmit(env, support);
   const { runEmit } = emit;
 
-  const { runNativeSource, spawnAttachmentJobs } = createNative(env, staging, emit);
+  const docpass = createDocpass(env, pageSteps);
+  const { runDocumentPass } = docpass;
 
-  const { runDocumentPass } = createDocpass(env, pageSteps);
+  const { runNativeSource, spawnAttachmentJobs } = createNative(env, staging, emit, docpass);
 
   const { drivePages } = createPagesDrive(env, staging, figures, pageSteps, support);
 

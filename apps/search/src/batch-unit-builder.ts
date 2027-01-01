@@ -937,7 +937,7 @@ const SECTION_ID_PAGE_SENTINEL = 0;
  * doc pass produced; their embed input is the summary text.
  *
  * Parent links:
- *   - a `section` → its parent section (by outline level) or the `document`;
+ *   - a `section` → the `document` (its parent sections are in `section_path`);
  *   - a `page` → the `document`.
  * prev/next: adjacent sections in outline order, adjacent pages by number.
  */
@@ -955,17 +955,9 @@ function buildSummaryUnits(
   const sectionSummaries = doc.summaries.filter(
     (s) => s.scope === "section" || s.scope === "chapter",
   );
-  const outlineByPathTitle = indexOutline(doc.outline);
-  const sectionUnits: IndexUnit[] = [];
-  sectionSummaries.forEach((summary) => {
-    const unit = buildSectionUnit(
-      input,
-      summary,
-      outlineByPathTitle,
-      documentUnit?.unitId,
-    );
-    if (unit) sectionUnits.push(unit);
-  });
+  const sectionUnits = collectSections(sectionSummaries, doc.outline)
+    .map((section) => buildSectionUnit(input, section, documentUnit?.unitId))
+    .filter((unit) => unit !== null);
   linkSiblings(sectionUnits);
   units.push(...sectionUnits);
 
@@ -984,14 +976,87 @@ function buildSummaryUnits(
   return units;
 }
 
-/** Index outline nodes by title for section-unit page-range/section-id lookup. */
-function indexOutline(outline: OutlineNode[]): Map<string, OutlineNode> {
-  const map = new Map<string, OutlineNode>();
+/** An outline node with the section path its blocks carry. */
+interface LocatedNode {
+  node: OutlineNode;
+  path: string[];
+}
+
+/** One section as it is indexed: everything the document says under one path. */
+interface SectionSummary {
+  path: string[];
+  summaries: string[];
+  pageStart: number;
+  pageEnd: number;
+}
+
+/** Bound on the summaries of equally named sections joined into one unit. */
+const MAX_JOINED_SUMMARY_CHARS = 6_000;
+
+/** The heading as it appears in a section path: "4.2 Anmeldung" when numbered. */
+function nodeHeading(node: OutlineNode): string {
+  return `${node.numbering ? `${node.numbering} ` : ""}${node.title}`.trim();
+}
+
+/**
+ * Index the outline by section id, and by title for a summary that names its
+ * section that way. Each node gets the full chain of headings above it, derived
+ * from the levels exactly as Extract stamps `sectionPath` on the blocks: that
+ * equality is what makes a chunk's parent link resolve.
+ *
+ * A producer that uses the heading itself as the section id addresses its
+ * sections by that single heading, and its blocks carry a one-element path. Its
+ * sections keep that path, whatever their level.
+ */
+function locateOutline(outline: OutlineNode[]): Map<string, LocatedNode> {
+  const byTitle = new Map<string, LocatedNode>();
+  const byId = new Map<string, LocatedNode>();
+  const stack: OutlineNode[] = [];
   for (const node of outline) {
-    map.set(node.title, node);
-    map.set(node.sectionId, node);
+    while (stack.length > 0 && (stack[stack.length - 1]?.level ?? 0) >= node.level) stack.pop();
+    stack.push(node);
+    const heading = nodeHeading(node);
+    const located = { node, path: node.sectionId === heading ? [heading] : stack.map(nodeHeading) };
+    byTitle.set(node.title, located);
+    byId.set(node.sectionId, located);
   }
-  return map;
+  return new Map([...byTitle, ...byId]);
+}
+
+/**
+ * The sections to index, one per section path, in the order their summaries
+ * arrive. A section and a chapter summary of the same node are one section, and
+ * the chapter's wins because it also covers the subsections. Different nodes
+ * with the same path (two "Example" headings under one parent) cannot be told
+ * apart by their chunks, so they share a unit that holds both summaries and
+ * spans both page ranges.
+ */
+function collectSections(summaries: SummaryNode[], outline: OutlineNode[]): SectionSummary[] {
+  const located = locateOutline(outline);
+  const byNode = new Map<string, { summary: SummaryNode; at: LocatedNode | undefined }>();
+  for (const summary of summaries) {
+    const at = located.get(summary.id);
+    const key = at?.node.sectionId ?? summary.id;
+    if (byNode.get(key)?.summary.scope === "chapter" && summary.scope !== "chapter") continue;
+    byNode.set(key, { summary, at });
+  }
+
+  const sections = new Map<string, SectionSummary>();
+  for (const { summary, at } of byNode.values()) {
+    const path = at?.path ?? [summary.id];
+    const pageStart = summary.pageStart ?? at?.node.pageStart ?? 1;
+    const pageEnd = summary.pageEnd ?? at?.node.pageEnd ?? pageStart;
+    const key = JSON.stringify(path);
+    const same = sections.get(key);
+    if (same === undefined) {
+      sections.set(key, { path, summaries: [summary.summary], pageStart, pageEnd });
+      continue;
+    }
+    same.summaries.push(summary.summary);
+    same.pageStart = Math.min(same.pageStart, pageStart);
+    same.pageEnd = Math.max(same.pageEnd, pageEnd);
+  }
+  return [...sections.values()];
 }
 
 function buildDocumentUnit(
@@ -1037,26 +1102,16 @@ function buildDocumentUnit(
 
 function buildSectionUnit(
   input: BuildUnitsInput,
-  summary: SummaryNode,
-  outline: Map<string, OutlineNode>,
+  section: SectionSummary,
   documentUnitId: string | undefined,
 ): IndexUnit | null {
   const { revisionId, documentId } = input;
-  const node = outline.get(summary.id);
-  // The section path: use the outline numbering/title chain when present,
-  // else the summary id.
-  const sectionPath = node
-    ? [node.numbering ? `${node.numbering} ${node.title}` : node.title]
-    : [summary.id];
-  const sectionId = sectionIdFromPath(sectionPath) ?? summary.id;
-  const heading = node
-    ? `${node.numbering ? `${node.numbering} ` : ""}${node.title}`.trim()
-    : summary.id;
-  const text = [heading, summary.summary].filter((p) => p.trim() !== "").join("\n\n");
+  const { path: sectionPath, pageStart, pageEnd } = section;
+  const sectionId = sectionIdFromPath(sectionPath);
+  const text = [sectionPath.at(-1) ?? "", joinSummaries(section.summaries)]
+    .filter((p) => p.trim() !== "")
+    .join("\n\n");
   if (text.trim() === "") return null;
-
-  const pageStart = summary.pageStart ?? node?.pageStart ?? 1;
-  const pageEnd = summary.pageEnd ?? node?.pageEnd ?? pageStart;
 
   // The section unit id MUST match sectionUnitId() so a chunk's parent link
   // resolves: anchor on section path (as coordinate + block id) with the fixed
@@ -1084,6 +1139,16 @@ function buildSectionUnit(
     blockIds: [sectionPath.join("/")],
     ordinal: 0,
   };
+}
+
+/** Join summaries, leaving out whole ones once the bound is reached. */
+function joinSummaries(summaries: string[]): string {
+  let joined = "";
+  for (const summary of new Set(summaries.filter((text) => text.trim() !== ""))) {
+    if (joined !== "" && joined.length + summary.length > MAX_JOINED_SUMMARY_CHARS) break;
+    joined = joined === "" ? summary : `${joined}\n\n${summary}`;
+  }
+  return joined;
 }
 
 function buildPageUnit(

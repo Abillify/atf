@@ -18,23 +18,27 @@ import { hasPageSelection } from "./page-window.js";
 import { INHERITED_ATTRIBUTE_KEYS, attachmentReference, childJobId } from "./identity.js";
 import type { JobRow } from "../persistence/types.js";
 import type { JobRunContext, JobRunOutcome } from "./worker.js";
-import type { StageRunner } from "./stage-runner.js";
+import type { BudgetLedger, StageRunner } from "./stage-runner.js";
 import type { PreparedSource } from "./page-renderer.js";
 import { EMITTED_STAGE } from "./job-runner-stages.js";
 import type { RunnerEnv } from "./job-runner-env.js";
 import type { Emit } from "./job-runner-emit.js";
 import type { Staging } from "./job-runner-staging.js";
+import type { Docpass } from "./job-runner-docpass.js";
+import { createExtractiveSummaryGenerator } from "../summary/extractive.js";
+import type { SummaryGenerator } from "../summary/generator.js";
 
 export type Native = ReturnType<typeof createNative>;
 
-export function createNative(env: RunnerEnv, staging:Staging, emit:Emit) {
+export function createNative(env: RunnerEnv, staging:Staging, emit:Emit, docpass: Docpass) {
   const { createNativeAssetLoader, emitWithRecovery } = emit;
   const { stageEmitRow } = staging;
   const { assertLive, config, emitter, events, logger, scope, sourceStore, stageHash, store } = env;
 
   /**
    * Drive a natively-parsed source (BPMN, chart-free XLSX): no vision, no
-   * rendering, no document pass. The contract records were already
+   * rendering and, unless the source asks for it (`documentPass`, Markdown), no
+   * document pass. The contract records were already
    * built during `prepare`. This stages one emit-outbox row per record and one
    * asset-outbox row per referenced asset (in page order, all fenced), then runs
    * the emitting phase directly. `native:` asset bytes (the original `.bpmn`
@@ -46,8 +50,11 @@ export function createNative(env: RunnerEnv, staging:Staging, emit:Emit) {
     stageRunner: StageRunner;
     lease: JobRunContext["lease"];
     cfg: Record<string, unknown>;
+    budget: BudgetLedger;
+    /** The configured text model's generator, or null without `SUMMARY_URL`. */
+    summaryGenerator: SummaryGenerator | null;
   }): Promise<JobRunOutcome> {
-    const { job, native, stageRunner, lease, cfg } = args;
+    const { job, native, stageRunner, lease, cfg, budget, summaryGenerator } = args;
     const { fence } = scope();
     const pageCount = native.records.length;
     // A native source (BPMN, a chart-free XLSX) is staged whole: a record is a
@@ -154,6 +161,24 @@ export function createNative(env: RunnerEnv, staging:Staging, emit:Emit) {
         native.email?.date,
         native.childConfig,
       );
+    }
+
+    // A source with an authored heading structure gets its outline, section
+    // paths, identifiers and section summaries from the same ordered pass as a
+    // rendered document; it takes the staged records, so a resume is exact.
+    if (native.documentPass === true) {
+      const outcome = await docpass.runDocumentPass({
+        job,
+        firstPage: 1,
+        pageCount,
+        analyzer: null,
+        stageRunner,
+        budget,
+        summaryGenerator: summaryGenerator ?? createExtractiveSummaryGenerator(),
+        headingLevelHints: null,
+        authoredStructure: true,
+      });
+      if (outcome.status !== "completed") return outcome;
     }
 
     await store.setJobStatus(job.id, "emitting", null, fence);

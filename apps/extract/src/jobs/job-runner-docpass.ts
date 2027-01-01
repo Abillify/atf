@@ -63,6 +63,8 @@ export function createDocpass(env: RunnerEnv, pageSteps:PageSteps) {
     summaryGenerator: SummaryGenerator | null;
     /** DOCX authoritative heading levels, or null. */
     headingLevelHints: ReadonlyMap<string, number> | null;
+    /** The source states its own structure (Markdown); see DocumentPassConfig. */
+    authoredStructure?: boolean;
   }): Promise<JobRunOutcome> {
     const {
       job,
@@ -79,9 +81,12 @@ export function createDocpass(env: RunnerEnv, pageSteps:PageSteps) {
     const initial: DocpassState = parseDocpassState(persisted?.state ?? null);
     const pass = createDocumentPass(
       initial,
-      args.headingLevelHints !== null
-        ? { headingLevelHints: args.headingLevelHints }
-        : {},
+      {
+        ...(args.headingLevelHints !== null
+          ? { headingLevelHints: args.headingLevelHints }
+          : {}),
+        ...(args.authoredStructure === true ? { authoredStructure: true } : {}),
+      },
     );
     // A `pages` window starts at `firstPage`; a resume continues after the last
     // page the pass finished (never before the window).

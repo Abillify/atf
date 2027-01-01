@@ -934,7 +934,7 @@ export function buildOpenApiSpec(
           "`N`, `A-B`, `A-` (to the end) or `-B` (from page 1). A list such as `1-10,15` or a " +
           "reversed window is a 400; a start beyond the last page fails the job before any model " +
           "call; `MAX_PAGES` counts the window. The pages keep their source numbers (contract 2.4: " +
-          "`document.begin.firstPage`). A native source (BPMN, a chart-free XLSX) ignores it.\n\n" +
+          "`document.begin.firstPage`). A native source (BPMN, a chart-free XLSX, Markdown) ignores it.\n\n" +
           "Optional identity fields: `version` (explicit document version), `sourceModifiedAt` " +
           "(RFC 3339 file time, the version fallback) and `dedup` (`auto` | `exact` | `off`). A job " +
           "whose source is already indexed completes without extracting anything; its status " +

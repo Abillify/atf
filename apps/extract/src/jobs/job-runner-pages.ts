@@ -378,6 +378,12 @@ export function emptyRecord(page: number): PageRecord {
   };
 }
 
+/** The declared type of the job's source, when the upload recorded one. */
+export function sourceMimeTypeOf(job: JobRow): string | undefined {
+  const source = (job.config as { source?: { mimeType?: unknown } }).source;
+  return typeof source?.mimeType === "string" ? source.mimeType : undefined;
+}
+
 /** The source filename, from the config snapshot when present, else the reference. */
 export function filenameOf(job: JobRow): string {
   const source = (job.config as { source?: { filename?: unknown } }).source;

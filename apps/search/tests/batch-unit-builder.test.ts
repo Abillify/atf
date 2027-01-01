@@ -480,6 +480,89 @@ describe("buildUnitsFromRecords — summary units from document.end", () => {
   });
 });
 
+// ─── nested and equally named sections ────────────────────────────────────────
+
+describe("buildUnitsFromRecords — nested sections", () => {
+  const text = (id: string, page: number, sectionPath: string[]) =>
+    ({ type: "paragraph" as const, id, page, text: `Inhalt von ${id}.`, sectionPath });
+  const end = (
+    outline: DocumentEndRecord["outline"],
+    summaries: DocumentEndRecord["summaries"],
+  ): DocumentEndRecord => ({
+    type: "document.end", reference: "r", pageCount: 9, outline, summaries, identifiers: [], refs: [], warnings: [],
+  });
+  const nested = end(
+    [
+      { sectionId: "s1-1", level: 1, title: "Handbuch", pageStart: 1, pageEnd: 9 },
+      { sectionId: "s1-2", level: 2, numbering: "1", title: "Büro", pageStart: 1, pageEnd: 3 },
+      { sectionId: "s2-3", level: 3, title: "Beispiel", pageStart: 2, pageEnd: 3 },
+      { sectionId: "s4-4", level: 2, numbering: "2", title: "Lager", pageStart: 4, pageEnd: 9 },
+      { sectionId: "s5-5", level: 3, title: "Beispiel", pageStart: 5, pageEnd: 5 },
+      { sectionId: "s7-6", level: 3, title: "Beispiel", pageStart: 7, pageEnd: 8 },
+    ],
+    [
+      { scope: "section", id: "s2-3", summary: "erstes" },
+      { scope: "section", id: "s1-2", summary: "nur Büro" },
+      { scope: "section", id: "s5-5", summary: "zweites" },
+      { scope: "section", id: "s7-6", summary: "drittes" },
+      { scope: "chapter", id: "s1-2", summary: "Büro mit Beispiel" },
+    ],
+  );
+
+  it("links a nested chunk to its section and gives both the same section id", async () => {
+    const path = ["Handbuch", "1 Büro", "Beispiel"];
+    const units = await buildUnitsFromRecords(input([page(2, [text("b1", 2, path)])], { documentEnd: nested }));
+    const [chunk] = byType(units, "chunk");
+    const section = byType(units, "section").find((u) => u.unitId === chunk?.parentUnitId);
+    expect(section?.sectionPath).toEqual(path);
+    expect(section?.sectionId).toBe(chunk?.sectionId);
+    expect(section?.content).toBe("Beispiel\n\nerstes");
+  });
+
+  it("keeps equal titles under different parents apart and joins them under one parent", async () => {
+    const sections = byType(await buildUnitsFromRecords(input([], { documentEnd: nested })), "section");
+    expect(new Set(sections.map((u) => u.unitId)).size).toBe(sections.length);
+    const warehouse = sections.filter((u) => u.sectionPath.join("/") === "Handbuch/2 Lager/Beispiel");
+    expect(warehouse).toHaveLength(1);
+    expect(warehouse[0]).toMatchObject({ content: "Beispiel\n\nzweites\n\ndrittes", pageStart: 5, pageEnd: 8 });
+  });
+
+  it("indexes the chapter summary over the section summary of the same node, in either order", async () => {
+    for (const summaries of [nested.summaries, [...nested.summaries].reverse()]) {
+      const units = await buildUnitsFromRecords(input([], { documentEnd: { ...nested, summaries } }));
+      const office = byType(units, "section").filter((u) => u.sectionPath.at(-1) === "1 Büro");
+      expect(office.map((u) => u.content)).toEqual(["1 Büro\n\nBüro mit Beispiel"]);
+      expect(office[0]?.nextUnitId).not.toBe(office[0]?.unitId);
+    }
+  });
+
+  it("keeps the one-element path of a producer that uses headings as section ids", async () => {
+    const flat = end(
+      [
+        { sectionId: "Titel", level: 1, title: "Titel", pageStart: 1 },
+        { sectionId: "Unterpunkt", level: 2, title: "Unterpunkt", pageStart: 2 },
+      ],
+      [{ scope: "section", id: "Unterpunkt", summary: "kurz" }],
+    );
+    const units = await buildUnitsFromRecords(
+      input([page(2, [text("b1", 2, ["Unterpunkt"])])], { documentEnd: flat }),
+    );
+    expect(byType(units, "chunk")[0]?.parentUnitId).toBe(byType(units, "section")[0]?.unitId);
+  });
+
+  it("finds a section named by title, and indexes a summary without an outline node", async () => {
+    const units = await buildUnitsFromRecords(
+      input([], {
+        documentEnd: end(nested.outline, [
+          { scope: "section", id: "Lager", summary: "a" },
+          { scope: "section", id: "unbekannt", summary: "b" },
+        ]),
+      }),
+    );
+    expect(byType(units, "section").map((u) => u.sectionPath)).toEqual([["Handbuch", "2 Lager"], ["unbekannt"]]);
+  });
+});
+
 // ─── determinism (Req 5.5) ─────────────────────────────────────────────────────
 
 describe("buildUnitsFromRecords — determinism", () => {

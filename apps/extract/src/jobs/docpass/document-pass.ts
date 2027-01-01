@@ -216,6 +216,12 @@ export interface DocumentPassConfig {
    * numbering and line height.
    */
   headingLevelHints?: ReadonlyMap<string, number>;
+  /**
+   * The blocks carry the author's own structure (a Markdown source): a heading
+   * block's `level` is authoritative, and no paragraph or list runs over a page
+   * break, because pages are cut between blocks.
+   */
+  authoredStructure?: boolean;
 }
 
 /** What `applyPage` returns: the enriched record, furniture and closed sections. */
@@ -391,6 +397,7 @@ export function createDocumentPass(
           { text: block.text, ...(block.numbering !== undefined ? { numbering: block.numbering } : {}) },
           record.page,
           headingHeight(block, analysis),
+          config.authoredStructure === true ? block.level : undefined,
         );
         // Each popped heading is a closed section: the "section
         // ended" event the summary generator triggers on. Collect them in order.
@@ -442,7 +449,9 @@ export function createDocumentPass(
     if (detected !== null) record.furniture = detected;
     // A paragraph running over the page break (after furniture, so running
     // headers/footers are not taken for its continuation).
-    textContinuation = applyTextContinuation(record, next, textContinuation);
+    if (config.authoredStructure !== true) {
+      textContinuation = applyTextContinuation(record, next, textContinuation);
+    }
     lastPage = Math.max(lastPage, record.page);
     return { record, furniture: detected, closedSections };
   }

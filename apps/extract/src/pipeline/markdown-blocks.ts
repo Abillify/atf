@@ -72,6 +72,11 @@ export interface MarkdownBlocksOptions {
   page: number;
   /** The origin recorded on every produced block. */
   source: BlockSource;
+  /**
+   * Treat `![figure_<id>]` as a figure position (default). False for authored
+   * Markdown, where it is an ordinary image and must stay in the text.
+   */
+  figurePlaceholders?: boolean;
 }
 
 /** A block before the id/page/source are stamped on. */
@@ -104,7 +109,7 @@ const HEADING_NUMBERING = /^(\d{1,3}(?:\.\d{1,3})*)\.?(?:\s+|$)/;
 export function parseMarkdownBlocks(markdown: string, options: MarkdownBlocksOptions): ParsedMarkdownBlocks {
   const { page, source } = options;
   const warnings: string[] = [];
-  const segments = segment(markdown.replace(/\r\n?/g, "\n"));
+  const segments = segment(markdown.replace(/\r\n?/g, "\n"), options.figurePlaceholders ?? true);
 
   const items: MarkdownItem[] = [];
   let ordinal = 0;
@@ -150,7 +155,7 @@ export function markdownToBlocks(markdown: string, options: MarkdownBlocksOption
  * code is cut out first (its content is never interpreted), then HTML tables,
  * then figure placeholders; what remains is parsed line by line.
  */
-function segment(markdown: string): Segment[] {
+function segment(markdown: string, figurePlaceholders: boolean): Segment[] {
   const out: Segment[] = [];
   for (const chunk of splitFences(markdown)) {
     if (chunk.kind === "code") {
@@ -167,7 +172,8 @@ function segment(markdown: string): Segment[] {
         }
         continue;
       }
-      for (const piece of splitFigures(part.text)) {
+      const pieces = figurePlaceholders ? splitFigures(part.text) : [{ kind: "text" as const, text: part.text }];
+      for (const piece of pieces) {
         if (piece.kind === "figure") out.push(piece);
         else for (const draft of parseLines(piece.text)) out.push({ kind: "draft", draft });
       }

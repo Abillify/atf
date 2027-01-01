@@ -246,6 +246,13 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
       );
     }
 
+    if (format.kind === "markdown") {
+      throw unsupportedMediaType(
+        "Markdown is ingested through the job pipeline (POST /v2/jobs, or /v1/ingest with a database)",
+        { filename: input.filename },
+      );
+    }
+
     // Every ZIP container (DOCX, XLSX, PPTX, VSDX) is checked against the
     // central directory BEFORE the conversion inflates it.
     // Outside the try below on purpose: a limit violation is a 422 rejection,
@@ -875,6 +882,8 @@ function extractorLabel(format: SupportedFormat): string {
       return "native-bpmn";
     case "email":
       return "native-email";
+    case "markdown":
+      return "native-markdown";
     case "image":
       return "sharp";
   }
