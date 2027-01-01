@@ -396,6 +396,7 @@ export {
   DEFAULT_ZIP_LIMITS,
   type ZipLimits,
 } from "./zip-guard.js";
+export { buildMarkdownRecords, type MarkdownRecords } from "./markdown.js";
 export { readCfb, type CfbEntry } from "./cfb.js";
 
 /** The records of an mbox with several messages: an index page plus the messages as child documents. */

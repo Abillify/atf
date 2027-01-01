@@ -87,6 +87,7 @@ describe("supported set", () => {
 			"application/bpmn+xml",
 			"application/vnd.ms-outlook",
 			"message/rfc822",
+			"text/markdown",
 			"image/png",
 			"image/jpeg",
 			"image/gif",
@@ -502,5 +503,53 @@ describe("HTML sources", () => {
 		expect(out).toContain('<a href="https://example.com/doc">Link</a>');
 		expect(out).toContain('src="data:image/png;base64,iVBOR"');
 		expect(out).toContain("color: red");
+	});
+});
+
+describe("Markdown", () => {
+	const md = (text: string) => Buffer.from(text, "utf8");
+
+	it("resolves by extension and by declared type, aliases included", () => {
+		for (const input of [
+			{ filename: "Übersicht.md" },
+			{ filename: "notes.MARKDOWN", declaredMimeType: "application/octet-stream" },
+			{ filename: "page.md", declaredMimeType: "text/plain; charset=utf-8" },
+			{ filename: "page", declaredMimeType: "text/markdown; charset=utf-8" },
+			{ declaredMimeType: "text/x-markdown" },
+		]) {
+			const result = resolveFormat({ buffer: md("# Größe\n"), ...input });
+			expect(result.ok && result.format.mimeType, JSON.stringify(input)).toBe("text/markdown");
+		}
+	});
+
+	it("wins over text that looks like HTML, XML, an e-mail or a bitmap", () => {
+		for (const text of [
+			"<html>\n\n# Titel\n",
+			"<details>\n\nText\n",
+			"Subject: A\nFrom: b@example.org\n\nText\n",
+			"BMX-Strecke\n",
+			"",
+		]) {
+			const result = resolveFormat({ buffer: md(text), filename: "seite.md" });
+			expect(result.ok && result.format.kind, text).toBe("markdown");
+		}
+	});
+
+	it("never takes binary content or another encoding", () => {
+		for (const buffer of [ZIP, PNG, JPEG, GIF, PDF, Buffer.from("Gr\xf6\xdfe", "latin1")]) {
+			const result = resolveFormat({ buffer, filename: "seite.md" });
+			expect(result.ok && result.format.kind).not.toBe("markdown");
+		}
+		const declared = resolveFormat({ buffer: PDF, declaredMimeType: "text/markdown" });
+		expect(declared.ok).toBe(false);
+	});
+
+	it("is not guessed for unnamed text", () => {
+		expect(resolveFormat({ buffer: md("# Titel\n"), filename: "notes.txt" }).ok).toBe(false);
+	});
+
+	it("leaves a declared other format alone", () => {
+		const result = resolveFormat({ buffer: md("<html><p>x</p></html>"), filename: "a.md", declaredMimeType: "text/html" });
+		expect(result.ok && result.format.mimeType).toBe("text/html");
 	});
 });
