@@ -25,8 +25,14 @@ export type Outcome =
       marker: string;
       /** Effective ACL digest sent with this upload (undefined = no ACL). */
       aclDigest?: string;
+      /** Digest of the adapter's attributes sent with this upload. */
+      attributesDigest?: string;
     }
-  /** `POST /v1/ingest` answered 202 — a job now processes the upload (8.7). */
+  /**
+   * `POST /v1/ingest` answered 202 — a job now processes the upload (8.7). It
+   * carries no attributes digest: only a completed job proves the attributes
+   * arrived, and until then the old digest keeps the item due for a re-send.
+   */
   | {
       kind: "accepted";
       jobId: string;
@@ -41,9 +47,10 @@ export type Outcome =
       sha256: string;
       marker: string;
       aclDigest?: string;
+      attributesDigest?: string;
     }
   /** Content unchanged, only the change marker moved (7.5). */
-  | { kind: "marker-only"; marker: string; aclDigest?: string }
+  | { kind: "marker-only"; marker: string; aclDigest?: string; attributesDigest?: string }
   /** HTTP 4xx except 401/429 — permanent failure for this item (8.10). */
   | { kind: "client-error"; status: number; message: string }
   /** The source item could not be read (vanished, permissions) (8.10). */
@@ -84,6 +91,7 @@ export function reduce(
         marker: outcome.marker,
         sha256: outcome.sha256,
         aclDigest: outcome.aclDigest,
+        attributesDigest: outcome.attributesDigest,
         status: "synced",
         jobId: undefined,
         pendingUpload: undefined,
@@ -111,6 +119,7 @@ export function reduce(
           marker: outcome.marker,
           sha256: outcome.sha256,
           aclDigest: outcome.aclDigest,
+          attributesDigest: outcome.attributesDigest,
           status: "synced",
           jobId: undefined,
           pendingUpload: undefined,
@@ -140,6 +149,7 @@ export function reduce(
         // The digest travels with the marker refresh so a state that was
         // "unknown" (pre-ACL) learns the current digest without a re-upload.
         aclDigest: outcome.aclDigest,
+        attributesDigest: outcome.attributesDigest,
         status: prev?.status ?? "synced",
       };
     case "client-error":

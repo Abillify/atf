@@ -25,23 +25,35 @@ export type PreAction =
   | { kind: "hash" };
 
 /**
+ * Did the adapter-supplied title, tags, metadata or version change since the
+ * last completed upload? An unknown stored digest is no change.
+ */
+export function attributesChanged(
+  prev: ItemState | undefined,
+  attributesDigest: string | undefined,
+): boolean {
+  return prev?.attributesDigest !== undefined && prev.attributesDigest !== attributesDigest;
+}
+
+/**
  * Skip exactly when a `synced` state exists whose marker equals the current
  * marker; every other case (including `failed`) hashes (7.3, 8.11). When the
  * effective ACL digest is supplied, a marker match whose stored digest
  * differs still hashes — an ACL change re-uploads even unchanged content. A
  * state without a stored digest (written before ACL tracking existed) counts
  * as "unknown" and never forces a re-upload by itself; the digest lands with
- * the next real change.
+ * the next real change. The digest of the adapter's attributes works the same.
  */
 export function planItem(
   item: SourceItem,
   prev: ItemState | undefined,
   aclDigest?: string,
+  attributesDigest?: string,
 ): PreAction {
   if (prev !== undefined && prev.status === "synced" && prev.marker === item.marker) {
     const aclChanged =
       prev.aclDigest !== undefined && prev.aclDigest !== aclDigest;
-    if (!aclChanged) return { kind: "skip" };
+    if (!aclChanged && !attributesChanged(prev, attributesDigest)) return { kind: "skip" };
   }
   return { kind: "hash" };
 }
@@ -70,7 +82,8 @@ export type PostHashAction =
  * whenever a state entry for the item already exists (8.2). When the effective
  * ACL digest is supplied and differs from a stored one, identical content
  * still uploads so the new access list reaches Extract; a state without a
- * stored digest counts as "unknown" and does not force an upload.
+ * stored digest counts as "unknown" and does not force an upload. The digest
+ * of the adapter's attributes works the same.
  */
 export function planAfterHash(
   item: SourceItem,
@@ -78,11 +91,12 @@ export function planAfterHash(
   sha256: string,
   limits: UploadLimits,
   aclDigest?: string,
+  attributesDigest?: string,
 ): PostHashAction {
   if (prev !== undefined && prev.status === "synced" && prev.sha256 === sha256) {
     const aclChanged =
       prev.aclDigest !== undefined && prev.aclDigest !== aclDigest;
-    if (!aclChanged) return { kind: "update-marker" };
+    if (!aclChanged && !attributesChanged(prev, attributesDigest)) return { kind: "update-marker" };
   }
   if (item.size > limits.maxUploadBytes) {
     return { kind: "reject-too-large" };

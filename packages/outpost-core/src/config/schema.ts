@@ -42,6 +42,13 @@ const sourceCommon = {
   exclude: z.array(z.string().min(1)).optional(),
   tags: z.array(z.string().min(1)).optional(),
   metadata: z.record(z.string(), z.string()).optional(),
+  /**
+   * Duplicate detection Extract applies to this source: `auto` (default: same
+   * file, same text, or a near-identical text of the same document), `exact`
+   * (no near-identical match) or `off` (every document is indexed, also when
+   * another reference already holds the same content).
+   */
+  dedup: z.enum(["auto", "exact", "off"]).optional(),
   allowedUsers: z.array(z.string().min(1)).optional(),
   allowedGroups: z.array(z.string().min(1)).optional(),
   /**
