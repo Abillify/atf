@@ -83,6 +83,8 @@ import {
   type ParsedVsdx,
   readXlsx,
   type DocxHeadingHints,
+  type MarkdownImage,
+  type MarkdownRecords,
   assertZipWithinLimits,
   DEFAULT_ZIP_LIMITS,
   type ZipLimits,
@@ -106,6 +108,7 @@ import type { RunOptions } from "../pipeline/exec.js";
 import {
   adaptiveRenderDpi,
   cropFigure,
+  decodableImageSize,
   imageSize,
   normalizeImageToPage,
   type FigureCrop,
@@ -159,6 +162,35 @@ export function pageRecordText(record: PageRecord): string {
     else parts.push(block.text);
   }
   return parts.join("\n");
+}
+
+/** Below this on its shorter edge a picture is an icon, a bullet or a rule. */
+const MIN_IMAGE_EDGE = 32;
+
+/**
+ * Drop embedded images that cannot be decoded or are mere decoration, together
+ * with their figure blocks and asset references. Returns the ones that stay.
+ */
+async function keepUsableImages(built: MarkdownRecords): Promise<MarkdownImage[]> {
+  const kept: MarkdownImage[] = [];
+  const dropped = new Set<string>();
+  let broken = 0;
+  for (const image of built.images) {
+    const size = await decodableImageSize(image.buffer);
+    if (size !== null && Math.min(size.width, size.height) >= MIN_IMAGE_EDGE) kept.push(image);
+    else {
+      dropped.add(image.assetId);
+      if (size === null) broken += 1;
+    }
+  }
+  if (broken > 0) built.warnings.push(`${broken} embedded image(s) are damaged and were left out`);
+  if (dropped.size > 0) {
+    for (const record of built.records) {
+      record.blocks = record.blocks.filter((b) => b.type !== "figure" || !dropped.has(b.assetId ?? ""));
+      record.assets = record.assets.filter((a) => !dropped.has(a.assetId));
+    }
+  }
+  return kept;
 }
 
 /** A page image plus the geometry needed to resolve a normalised bbox. */
@@ -250,6 +282,8 @@ export interface NativeSource {
   records: PageRecord[];
   /** `native:` asset bodies (the original source part) to upload verbatim. */
   nativeAssets: Array<{ assetId: string; localId: string; buffer: Uint8Array; mimeType: string }>;
+  /** Markdown only: embedded images, described by the model and stored as figures. */
+  images?: MarkdownImage[];
   warnings: string[];
   /** E-mail only: the threading headers for `document.begin.email`. */
   email?: EmailHeaders;
@@ -727,9 +761,10 @@ export function createPageRenderer(deps: PageRendererDeps): PageRenderer {
 
     // ── Markdown: read the authored structure natively, no render ─────────
     if (format.kind === "markdown") {
-      const built = await isolated.run({ kind: "markdown", buffer }, () =>
-        buildMarkdownRecords(buffer),
+      const built = await isolated.run({ kind: "markdown", reference, buffer }, () =>
+        buildMarkdownRecords(reference, buffer),
       );
+      const images = await keepUsableImages(built);
       return nativeOnlyPrepared(
         format,
         {
@@ -737,6 +772,14 @@ export function createPageRenderer(deps: PageRendererDeps): PageRenderer {
           nativeAssets: [],
           warnings: built.warnings,
           documentPass: true,
+          images,
+          // The pictures are content too: without them a changed image would
+          // leave the text the same and pass for a duplicate.
+          ...(images.length > 0
+            ? {
+                text: [...built.records.map(pageRecordText), ...images.map((i) => `image:${i.checksum}`)].join("\n"),
+              }
+            : {}),
           ...(built.title !== undefined ? { title: built.title } : {}),
         },
         null,

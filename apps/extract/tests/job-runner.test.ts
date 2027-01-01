@@ -46,6 +46,7 @@ import type {
 	PreparedSource,
 	PageImage,
 } from "../src/jobs/page-renderer.js";
+import type { PageRecord } from "@atf/extract-contract/v2";
 import type { VisionClient } from "../src/vision/client.js";
 import type { ResumeDecision } from "../src/jobs/snapshot.js";
 import type { JobRow } from "../src/persistence/types.js";
@@ -2880,14 +2881,14 @@ describe("job-runner · Markdown source", () => {
 		"\n\n## Abmeldung\n\nKurz.\n",
 	);
 
-	function prepared(): PreparedSource {
-		const built = buildMarkdownRecords(new TextEncoder().encode(TEXT));
+	function prepared(text = TEXT): PreparedSource {
+		const built = buildMarkdownRecords(REFERENCE, new TextEncoder().encode(text));
 		const fail = async (): Promise<never> => {
 			throw new Error("a Markdown source is never rendered");
 		};
 		return {
 			pageCount: built.records.length,
-			native: { ...built, documentPass: true },
+			native: { ...built, nativeAssets: [], documentPass: true },
 			docxHeadingHints: null,
 			vsdxStructure: null,
 			pdfPath: null,
@@ -2951,5 +2952,93 @@ describe("job-runner · Markdown source", () => {
 		expect((await store.latestDocpassState(job.id))?.state).toEqual(
 			(await clean.latestDocpassState(cleanJob.id))?.state,
 		);
+	});
+
+	describe("embedded images", () => {
+		const image = (color: string): Promise<Buffer> =>
+			sharp({ create: { width: 64, height: 48, channels: 3, background: color } }).png().toBuffer();
+		const withImages = async (...colors: string[]): Promise<string> =>
+			`# Bilder\n\nText.\n\n${(await Promise.all(colors.map(image)))
+				.map((png) => `![](data:image/png;base64,${png.toString("base64")})`)
+				.join("\n\n")}\n`;
+		const figuresOf = (store: FakeJobStore, id: string) =>
+			store
+				.peekEmitBatches(id)
+				.flatMap((b) => (b.payload as { record: PageRecord }).record.blocks)
+				.filter((b) => b.type === "figure");
+
+		it("describes each distinct image once and stages it as a figure asset", async () => {
+			const store = createFakeJobStore();
+			const job = await start(store);
+			const vision = fakeVision();
+			const source = prepared(await withImages("red", "blue", "red"));
+			expect(await makeRunner(store, source, vision).run(runnerCtx(store, job))).toEqual({ status: "completed" });
+			expect(vision.calls).toHaveLength(2);
+			const figures = figuresOf(store, job.id);
+			expect(figures).toHaveLength(3);
+			expect(figures[0]).toMatchObject({
+				description: "S1",
+				transcription: { format: "markdown", text: "Seite 1" },
+				sectionPath: ["Bilder"],
+			});
+			expect(new Set(figures.map((f) => (f as { assetId?: string }).assetId)).size).toBe(3);
+		});
+
+		it("takes descriptions over from an earlier job of the same document only", async () => {
+			const store = createFakeJobStore();
+			const first = await start(store);
+			await makeRunner(store, prepared(await withImages("red")), fakeVision()).run(runnerCtx(store, first));
+			await store.setJobStatus(first.id, "completed");
+
+			const edited = await start(store);
+			const vision = fakeVision();
+			await makeRunner(store, prepared(await withImages("blue", "red")), vision).run(runnerCtx(store, edited));
+			expect(vision.calls).toHaveLength(1);
+			expect(figuresOf(store, edited.id)).toHaveLength(2);
+			await store.setJobStatus(edited.id, "completed");
+
+			const claimed = await seedClaimedJob(store, { reference: "other.md" });
+			await store.setJobStatus(claimed.id, "preparing");
+			const other = fakeVision();
+			await makeRunner(store, prepared(await withImages("red")), other).run(
+				runnerCtx(store, { ...claimed, status: "preparing" }),
+			);
+			expect(other.calls).toHaveLength(1);
+		});
+
+		it("pauses on a vision outage and stages nothing half-described", async () => {
+			const store = createFakeJobStore();
+			const job = await start(store);
+			const down: VisionClient = {
+				...fakeVision(),
+				async analyzePage() {
+					throw visionUnavailable("down");
+				},
+			};
+			const outcome = await makeRunner(store, prepared(await withImages("red")), down).run(runnerCtx(store, job));
+			expect(outcome).toMatchObject({ status: "paused", reason: "dependency" });
+			expect(store.peekEmitBatches(job.id)).toEqual([]);
+		});
+
+		it("keeps the image without a description when the answer is empty", async () => {
+			const store = createFakeJobStore();
+			const job = await start(store);
+			const silent: VisionClient = {
+				...fakeVision(),
+				async analyzePage() {
+					return {
+						raw: "<summary></summary><figures></figures><markdown></markdown>",
+						usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+						requests: 1,
+						truncated: false,
+						maxTokens: 8192,
+					};
+				},
+			};
+			const outcome = await makeRunner(store, prepared(await withImages("red")), silent).run(runnerCtx(store, job));
+			expect(outcome).toEqual({ status: "completed" });
+			expect(figuresOf(store, job.id)[0]).toMatchObject({ description: "Abbildung" });
+			expect((await store.getJob(job.id))?.warnings.join()).toMatch(/nicht beschrieben/);
+		});
 	});
 });

@@ -118,6 +118,8 @@ export function createEmit(env: RunnerEnv, support:Support) {
         localId?: string;
         buffer: Uint8Array;
         mimeType: string;
+        kind: "native" | "figure";
+        page?: number;
       }
     >,
   ): AssetLoader {
@@ -130,8 +132,9 @@ export function createEmit(env: RunnerEnv, support:Support) {
           buffer: entry.buffer,
           mimeType: entry.mimeType,
           checksum: sha256Hex(entry.buffer),
-          kind: "native",
+          kind: entry.kind,
           ...(entry.localId !== undefined ? { localId: entry.localId } : {}),
+          ...(entry.page !== undefined ? { page: entry.page } : {}),
         };
       },
     };

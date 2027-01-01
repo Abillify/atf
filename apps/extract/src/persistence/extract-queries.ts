@@ -171,6 +171,29 @@ export function knownEmailMessageIdsQuery(
 	};
 }
 
+/**
+ * The newest finished figure checkpoint with this input hash from another job
+ * of the same document (reference, collection and owner tenant).
+ */
+export function findFigureStageOfReferenceQuery(jobId: string, stage: string, inputHash: string): Query {
+	return {
+		text: `
+      SELECT s.*
+        FROM ${EXTRACT_SCHEMA}.jobs cur
+        JOIN ${EXTRACT_SCHEMA}.jobs prev
+          ON prev.reference = cur.reference
+         AND prev.id <> cur.id
+         AND prev.collection IS NOT DISTINCT FROM cur.collection
+         AND prev.created_by_tenant IS NOT DISTINCT FROM cur.created_by_tenant
+        JOIN ${EXTRACT_SCHEMA}.figure_stages s
+          ON s.job_id = prev.id
+       WHERE cur.id = $1 AND s.stage = $2 AND s.input_hash = $3 AND s.status = 'done'
+       ORDER BY s.updated_at DESC
+       LIMIT 1`,
+		values: [jobId, stage, inputHash],
+	};
+}
+
 /** The job statuses a worker is actively driving (claimed, lease held). */
 export const ACTIVE_JOB_STATUSES = [
 	"preparing",

@@ -78,6 +78,7 @@ import { createSummaryGenerator, type SummaryGenerator } from "../summary/genera
 import type { JobRunnerDeps } from "./job-runner-config.js";
 import { filenameOf, sourceMimeTypeOf } from "./job-runner-pages.js";
 import { createEmit } from "./job-runner-emit.js";
+import { createImages } from "./job-runner-images.js";
 import { createNative } from "./job-runner-native.js";
 import { createDocpass } from "./job-runner-docpass.js";
 import { createPagesDrive } from "./job-runner-pages-drive.js";
@@ -379,7 +380,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
       }
     }
 
-    // ── native path: BPMN / chart-free XLSX / e-mail / Markdown (no model) ────────
+    // ── native path: BPMN / chart-free XLSX / e-mail / Markdown (model only for embedded images) ────────
     if (prepared.native !== null) {
       try {
         if (reparseRequested) {
@@ -629,7 +630,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
   const docpass = createDocpass(env, pageSteps);
   const { runDocumentPass } = docpass;
 
-  const { runNativeSource, spawnAttachmentJobs } = createNative(env, staging, emit, docpass);
+  const { runNativeSource, spawnAttachmentJobs } = createNative(env, staging, emit, docpass, createImages(env));
 
   const { drivePages } = createPagesDrive(env, staging, figures, pageSteps, support);
 

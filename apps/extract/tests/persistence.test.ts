@@ -400,6 +400,35 @@ describeIfPg("extract-store · real PostgreSQL", () => {
     expect(fetched?.reference).toBe("tests/handbuch.pdf");
   });
 
+  itScoped("finds a figure checkpoint of an earlier job of the same document only", async () => {
+    const reference = `tests/wiki-${crypto.randomUUID()}.md`;
+    const create = async (extra: Record<string, unknown> = {}): Promise<string> => {
+      const id = crypto.randomUUID();
+      await store.createJob({ id, reference, source_sha256: "d".repeat(64), collection: "docs", ...extra });
+      return id;
+    };
+    const stage = (job_id: string, status: "done" | "failed", input_hash = "h1") =>
+      store.upsertStage("figure", {
+        job_id, page: 1, figure_id: "p1-f1", stage: "image", input_hash, status, output: { raw: "r", parsed: { job_id } },
+      });
+    const [earlier, failed, otherCollection, otherDocument, otherTenant, current] = [
+      await create(),
+      await create(),
+      await create({ collection: "else" }),
+      await create({ reference: `${reference}.x` }),
+      await create({ created_by_tenant: "t2" }),
+      await create(),
+    ];
+    await stage(earlier, "done");
+    await stage(failed, "failed");
+    for (const id of [otherCollection, otherDocument, otherTenant, current]) await stage(id, "done");
+
+    const found = await store.findFigureStageOfReference(current, "image", "h1");
+    expect(found?.job_id).toBe(earlier);
+    expect(await store.findFigureStageOfReference(current, "image", "h2")).toBeNull();
+    expect(await store.findFigureStageOfReference(otherDocument, "image", "h1")).toBeNull();
+  });
+
   itScoped("listJobs returns newest-first with a working limit/offset window", async () => {
     // Insert a few more jobs; created_at is stamped by the DB in insert order.
     const ids: string[] = [];

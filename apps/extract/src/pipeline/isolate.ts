@@ -59,7 +59,7 @@ export type IsolateTask =
   | { kind: "docx-embeddings"; buffer: Uint8Array; limits: ZipLimits }
   | { kind: "vsdx"; buffer: Uint8Array; limits: ZipLimits }
   | { kind: "email"; buffer: Uint8Array; msgMaxEmbedDepth?: number }
-  | { kind: "markdown"; buffer: Uint8Array }
+  | { kind: "markdown"; reference: string; buffer: Uint8Array }
   | { kind: "mbox-split"; buffer: Uint8Array }
   | { kind: "mbox-records"; messages: Uint8Array[] }
   | { kind: "zip-guard"; buffer: Uint8Array; limits: ZipLimits };

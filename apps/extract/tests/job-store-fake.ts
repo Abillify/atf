@@ -734,6 +734,24 @@ export function createFakeJobStore(): FakeJobStore {
       return copy(row);
     },
 
+    async findFigureStageOfReference(jobId, stage, inputHash) {
+      const cur = jobs.get(jobId);
+      for (const row of stages.figure.values()) {
+        const prev = jobs.get(row.job_id);
+        if (
+          row.stage === stage &&
+          row.input_hash === inputHash &&
+          row.status === "done" &&
+          row.job_id !== jobId &&
+          prev?.reference === cur?.reference &&
+          prev?.collection === cur?.collection &&
+          prev?.created_by_tenant === cur?.created_by_tenant
+        )
+          return copy(row);
+      }
+      return null;
+    },
+
     async getStage(unit, key) {
       const row = stages[unit].get(stageKey(unit, key));
       return row ? copy(row) : null;

@@ -14,26 +14,49 @@
  * {@link PAGE_TARGET_CHARS} characters. A page is always cut between two blocks:
  * a table, list or code block is never split, however long. The cut depends on
  * the content alone, so a resume sees the same pages.
+ *
+ * Images the file carries in itself become figure blocks with an asset; the job
+ * runner has them described. Images behind an address stay links in the text.
  */
 
-import type { Block, PageRecord } from "@atf/extract-contract/v2";
+import { buildAssetId, figureLocalId, sha256Hex } from "@atf/extract-contract";
+import { buildFigureId } from "@atf/extract-contract/v1";
+import type { AssetRef, Block, PageRecord } from "@atf/extract-contract/v2";
 import { conversionFailed } from "../../errors.js";
-import { headingDisplayText, markdownToBlocks } from "../markdown-blocks.js";
+import { headingDisplayText, parseMarkdownBlocks } from "../markdown-blocks.js";
+import { extractEmbeddedImages, type EmbeddedImage } from "./markdown-images.js";
 
 /** Target size of one page, roughly two printed pages of prose. */
 export const PAGE_TARGET_CHARS = 6_000;
+/** What a figure counts towards a page: about the length of its description. */
+const FIGURE_LENGTH = 400;
+
+/** What a figure says until a model described it, and if none could. */
+export const UNDESCRIBED_FIGURE = "Abbildung";
+
+/** An embedded image with the place its figure block got. */
+export interface MarkdownImage {
+  page: number;
+  figureId: string;
+  assetId: string;
+  localId: string;
+  buffer: Uint8Array;
+  mimeType: string;
+  /** SHA-256 of the bytes. */
+  checksum: string;
+}
 
 /** The native records of one Markdown file. */
 export interface MarkdownRecords {
   records: PageRecord[];
-  nativeAssets: [];
+  images: MarkdownImage[];
   warnings: string[];
   /** Frontmatter `title`, else the leading level-1 heading. */
   title?: string;
 }
 
 /** Build the page records of a Markdown file (UTF-8, optionally with a BOM). */
-export function buildMarkdownRecords(buffer: Uint8Array): MarkdownRecords {
+export function buildMarkdownRecords(reference: string, buffer: Uint8Array): MarkdownRecords {
   let source: string;
   try {
     source = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
@@ -42,7 +65,27 @@ export function buildMarkdownRecords(buffer: Uint8Array): MarkdownRecords {
   }
   const { frontmatter, body } = splitFrontmatter(source.replace(/\r\n?/g, "\n"));
 
-  const blocks = markdownToBlocks(body, { page: 1, source: "native", figurePlaceholders: false });
+  const embedded = extractEmbeddedImages(body);
+  const byPlaceholder = new Map(embedded.images.map((image) => [image.placeholder, image]));
+  const items = parseMarkdownBlocks(embedded.text, {
+    page: 1,
+    source: "native",
+    figurePlaceholders: byPlaceholder.size > 0 ? new Set(byPlaceholder.keys()) : false,
+  }).items;
+  const blocks = items.map((item): Block => {
+    if (item.kind === "block") return item.block;
+    const alt = byPlaceholder.get(item.figureId)?.alt ?? "";
+    return {
+      id: item.figureId,
+      page: 1,
+      source: "native",
+      type: "figure",
+      figureId: item.figureId,
+      kind: "other",
+      description: alt !== "" ? alt : UNDESCRIBED_FIGURE,
+      ...(alt !== "" ? { caption: alt } : {}),
+    };
+  });
   const first = blocks[0];
   const title =
     frontmatterTitle(frontmatter) ??
@@ -53,19 +96,53 @@ export function buildMarkdownRecords(buffer: Uint8Array): MarkdownRecords {
   }
 
   const warnings = blocks.length === 0 ? ["The Markdown file has no content"] : [];
+  if (embedded.skipped > 0) {
+    warnings.push(`${embedded.skipped} embedded image(s) could not be read and were left out`);
+  }
+  const images: MarkdownImage[] = [];
   const records = paginate(blocks).map((pageBlocks, index): PageRecord => {
     const page = index + 1;
+    const placed = pageBlocks.map((block, i) => placeOn(page, i + 1, block));
+    const assets = placeFigures(reference, page, placed, byPlaceholder, images);
     return {
       type: "page",
       page,
       size: { wPt: 595, hPt: 842 },
       class: "text",
-      blocks: pageBlocks.map((block, i) => placeOn(page, i + 1, block)),
-      assets: [],
+      blocks: placed,
+      assets,
       warnings: page === 1 ? warnings : [],
     };
   });
-  return { records, nativeAssets: [], warnings, ...(title !== undefined ? { title } : {}) };
+  return { records, images, warnings, ...(title !== undefined ? { title } : {}) };
+}
+
+/**
+ * Give the page's figures their final ids and assets, in reading order. Adds
+ * the images to `images` and returns the page's asset references.
+ */
+function placeFigures(
+  reference: string,
+  page: number,
+  blocks: Block[],
+  byPlaceholder: ReadonlyMap<string, EmbeddedImage>,
+  images: MarkdownImage[],
+): AssetRef[] {
+  const assets: AssetRef[] = [];
+  for (const block of blocks) {
+    if (block.type !== "figure") continue;
+    const image = byPlaceholder.get(block.figureId);
+    if (image === undefined) continue;
+    const figureId = buildFigureId(page, assets.length + 1);
+    const localId = figureLocalId(figureId);
+    const assetId = buildAssetId(reference, localId);
+    const checksum = sha256Hex(image.buffer);
+    block.figureId = figureId;
+    block.assetId = assetId;
+    assets.push({ assetId, kind: "figure", localId, page, mimeType: image.mimeType, checksum });
+    images.push({ page, figureId, assetId, localId, buffer: image.buffer, mimeType: image.mimeType, checksum });
+  }
+  return assets;
 }
 
 /** Give a block its page and its id there. */
@@ -128,7 +205,7 @@ function blockLength(block: Block): number {
         .flat()
         .reduce((sum, cell) => sum + (typeof cell === "string" ? cell : cell.text).length + 1, 0);
     case "figure":
-      return 0;
+      return FIGURE_LENGTH;
     default:
       return block.text.length;
   }

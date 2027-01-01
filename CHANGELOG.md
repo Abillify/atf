@@ -20,6 +20,10 @@ releases:
 
 ### Added
 
+- **Extract: images embedded in Markdown.** Images a Markdown file carries as `data:`
+  addresses become figures: stored as assets, described by the vision model and searchable by
+  what they show and the text in them. Only these files make a vision call, one per image; an
+  edited document takes over the descriptions of its unchanged images.
 - **Extract: Markdown as a source format.** `.md`, `.markdown` and `text/markdown` are read
   natively on the job path, without rendering and without a vision call: headings, lists,
   tables and code become typed blocks, the file's own heading levels build the outline and

@@ -56,7 +56,7 @@ export const STAGE_OUTCOMES: readonly StageOutcome[] = [
 
 /** One observation for {@link HttpMetrics.recordStage}. */
 export interface StageObservation {
-  /** Stage name, e.g. `analyzed`, `vision1`, `figure2`, `tiled`, `docpass`, `emitted`. */
+  /** Stage name, e.g. `analyzed`, `vision1`, `figure2`, `image`, `tiled`, `docpass`, `emitted`. */
   stage: string;
   outcome: StageOutcome;
   /** Wall-clock duration of the stage execution; omitted → no histogram sample. */
