@@ -53,7 +53,7 @@ import type { Logger } from "pino";
 import { boundingBoxToPixels, type BoundingBox } from "@atf/extract-contract/v1";
 import type { EmailHeaders, PageRecord } from "@atf/extract-contract/v2";
 import { ExtractError, conversionFailed, unsupportedMediaType } from "../errors.js";
-import { resolveFormat, type SupportedFormat } from "../formats.js";
+import { formatByMimeType, resolveFormat, type SupportedFormat } from "../formats.js";
 import {
   derivedPdfCacheDir,
   evictDerivedPdfs,
@@ -71,6 +71,7 @@ import {
   buildBpmnRecords,
   buildDocxHeadingHints,
   buildEmailRecords,
+  buildMarkdownRecords,
   buildMboxRecords,
   extractDocxEmbeddings,
   type EmbeddedSource,
@@ -252,7 +253,7 @@ export interface NativeSource {
   warnings: string[];
   /** E-mail only: the threading headers for `document.begin.email`. */
   email?: EmailHeaders;
-  /** E-mail only: the subject, used as the document title. */
+  /** The source's own title (e-mail subject, Markdown title), used unless the caller set one. */
   title?: string;
   /** E-mail only: attachments, each ingested as a document of its own. */
   attachments?: EmailAttachment[];
@@ -260,6 +261,11 @@ export interface NativeSource {
   quotedHistory?: string;
   /** Extra config every child job (attachment, mbox message) is created with. */
   childConfig?: Record<string, unknown>;
+  /**
+   * Run the document pass over the records: the source has an authored heading
+   * structure (Markdown), so outline, section paths and summaries apply.
+   */
+  documentPass?: boolean;
   /** The source's text for fingerprinting and version detection, when not the records'. */
   text?: string;
 }
@@ -391,6 +397,8 @@ export interface PageRenderer {
     filename: string;
     /** Document reference, so native asset ids match the contract derivation. */
     reference?: string;
+    /** The upload's declared type; read only to recognise Markdown, which has no signature. */
+    declaredMimeType?: string;
     signal?: AbortSignal;
   }): Promise<PreparedSource>;
   /**
@@ -633,6 +641,7 @@ export function createPageRenderer(deps: PageRendererDeps): PageRenderer {
     sourceSha256: string;
     filename: string;
     reference?: string;
+    declaredMimeType?: string;
     signal?: AbortSignal;
   }): Promise<PreparedSource> {
     const sourcePath = await sourceStore.locate(args.sourceSha256);
@@ -646,7 +655,15 @@ export function createPageRenderer(deps: PageRendererDeps): PageRenderer {
     }
 
     const buffer = await readFile(sourcePath);
-    const resolved = resolveFormat({ buffer, filename: args.filename });
+    // Only Markdown needs the declared type here: it has no signature, and its
+    // file may carry no extension. Every other format resolves as before.
+    const declaredFormat =
+      args.declaredMimeType !== undefined ? formatByMimeType(args.declaredMimeType) : undefined;
+    const resolved = resolveFormat({
+      buffer,
+      filename: args.filename,
+      ...(declaredFormat?.kind === "markdown" ? { declaredMimeType: declaredFormat.mimeType } : {}),
+    });
     if (!resolved.ok) {
       throw unsupportedMediaType(resolved.reason, { filename: args.filename });
     }
@@ -703,6 +720,24 @@ export function createPageRenderer(deps: PageRendererDeps): PageRenderer {
           ...(built.quotedHistory !== undefined
             ? { quotedHistory: built.quotedHistory }
             : {}),
+        },
+        null,
+      );
+    }
+
+    // ── Markdown: read the authored structure natively, no render ─────────
+    if (format.kind === "markdown") {
+      const built = await isolated.run({ kind: "markdown", buffer }, () =>
+        buildMarkdownRecords(buffer),
+      );
+      return nativeOnlyPrepared(
+        format,
+        {
+          records: built.records,
+          nativeAssets: [],
+          warnings: built.warnings,
+          documentPass: true,
+          ...(built.title !== undefined ? { title: built.title } : {}),
         },
         null,
       );

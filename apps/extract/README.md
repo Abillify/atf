@@ -1,7 +1,7 @@
 # @atf/extract
 
 Document-to-Markdown extraction against the [`atf-extract`](../../packages/extract-contract)
-contract. Converts PDF, DOC, DOCX, HTML, XLS, XLSX, PPTX, VSDX, BPMN, PNG, JPEG, GIF, TIFF, BMP and
+contract. Converts PDF, DOC, DOCX, HTML, XLS, XLSX, PPTX, VSDX, BPMN, Markdown, PNG, JPEG, GIF, TIFF, BMP and
 WebP into Markdown (v1) or a v2 NDJSON record stream that `@atf/search` can index with page
 numbers, figure entries and per-page summaries intact.
 
@@ -30,6 +30,7 @@ GET  /openapi.json
 | VSDX | LibreOffice → PDF for the page image; on the v2 job path the shape text and connector graph are also read natively from the package |
 | BPMN 2.0 XML | parsed natively into a `process` transcription, no render and no model call; the original XML is kept as a `native:` asset. Only the v2 job path handles it |
 | E-mail (EML, MSG, mbox) | parsed natively (MIME, RFC 2047/2231, any WHATWG charset; Outlook `.msg` via its CFB/MAPI properties) into one page per message: subject, sender/recipients/date and the message's own text — signature removed, quoted history removed only when the quoted message is already in the collection (else kept under "Zitierter Verlauf"), inline replies keep the quoted lines they answer. Attachments (and a `.msg`'s embedded messages) are ingested as documents of their own; an mbox with several messages is split into one child e-mail per message. No render, no model call. Only the v2 job path handles it |
+| Markdown (`.md`, `.markdown`, `text/markdown`) | read natively, no render and no vision call: headings, lists, tables, code and footnotes become typed blocks. The file must be UTF-8 and named Markdown by its type or extension. YAML frontmatter is kept as a code block and its `title`, else a leading level-1 heading, becomes the document title unless the caller sets one. Images stay as links in the text. Only the job path handles it |
 | PNG, JPEG, GIF, TIFF, BMP, WebP | normalised to a one-page document by sharp |
 
 Types are sniffed from magic bytes, extension and declared `Content-Type` together
@@ -384,7 +385,7 @@ numbers: `"5"`, `"3-10"`, `"5-"` (to the end) or `"-8"` (from page 1). Lists suc
 before any model call; `MAX_PAGES` counts the pages of the window. The window's pages keep
 their own numbers (`"5-7"` produces pages 5, 6 and 7) and `document.begin`/`document.end`
 carry `firstPage` (contract 2.4), so Search checks completeness over `[firstPage,
-pageCount]`. Native sources (BPMN, a chart-free XLSX) are staged whole and ignore `pages`.
+pageCount]`. Native sources (BPMN, a chart-free XLSX, Markdown) are staged whole and ignore `pages`.
 
 **Render window.** For a PDF the runner warms the render of the pages about to start and
 of up to eight after them with one `pdfinfo` and one `pdftoppm` call per run of pages that
@@ -432,6 +433,13 @@ the patterns find nothing and a text LLM is configured (`SUMMARY_URL`) it reads 
 last comes `sourceModifiedAt`. A scan's version is read from its transcribed first page.
 The version travels on `document.begin` (contract 2.1); Search only makes a newer version
 the latest.
+
+**Markdown.** A Markdown file has no pages, so its blocks are packed into pages of about
+6,000 characters, cut only between blocks and preferably before a chapter heading; the page
+numbers of a hit are these. `MAX_PAGES` counts them. The document pass takes the heading
+levels from the file and builds the outline, section paths and identifiers. Section and
+document summaries come from the text model when `SUMMARY_URL` is set; without it they are
+the beginning of the section's own text, so Search has section units either way.
 
 **E-mail.** An `.eml` becomes one page per message. `document.begin.email` carries
 Message-ID, In-Reply-To, References and Outlook's Thread-Index root, so Search threads

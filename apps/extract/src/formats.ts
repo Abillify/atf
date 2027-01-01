@@ -56,6 +56,11 @@ export type SourceKind =
    * no rendering and no model call. Attachments become their own jobs.
    */
   | "email"
+  /**
+   * Markdown (UTF-8 text): its own structure is read natively into headings,
+   * lists, tables and code, with no rendering and no vision call.
+   */
+  | "markdown"
   /** Single raster image: normalised by sharp, no text layer. */
   | "image";
 
@@ -149,6 +154,15 @@ export const SUPPORTED_FORMATS: readonly SupportedFormat[] = [
     family: "email",
     label: "E-Mail (EML)",
   },
+  {
+    // Plain text has no signature, so only the declaration or the extension can
+    // say "Markdown"; the bytes must then be UTF-8 text (see resolveFormat).
+    mimeType: "text/markdown",
+    extensions: [".md", ".markdown"],
+    kind: "markdown",
+    family: "text",
+    label: "Markdown",
+  },
   { mimeType: "image/png", extensions: [".png"], kind: "image", family: "png", label: "PNG" },
   { mimeType: "image/jpeg", extensions: [".jpg", ".jpeg"], kind: "image", family: "jpeg", label: "JPEG" },
   { mimeType: "image/gif", extensions: [".gif"], kind: "image", family: "gif", label: "GIF" },
@@ -187,6 +201,8 @@ export type SniffedFamily =
   | "xml"
   | "html"
   | "email"
+  /** Never sniffed: set only for a source named Markdown whose bytes are UTF-8 text. */
+  | "text"
   | "png"
   | "jpeg"
   | "gif"
@@ -437,6 +453,28 @@ function formatForFamily(family: SniffedFamily): SupportedFormat | undefined {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+/** The unregistered type older tools still send for Markdown. */
+const MARKDOWN_MIME_ALIAS = "text/x-markdown";
+
+/**
+ * UTF-8 text without control bytes no text editor writes. Every binary
+ * signature this module knows except PDF's contains such bytes (or is invalid
+ * UTF-8) within its header; PDF is refused by its signature.
+ */
+function isUtf8Text(buffer: Uint8Array): boolean {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    return false;
+  }
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0c && code !== 0x0d) return false;
+  }
+  return true;
+}
+
 /** Normalise a filename to a lower-case extension including the dot. */
 export function extensionOf(filename: string): string {
   const match = /(\.[A-Za-z0-9]+)$/.exec(filename.trim());
@@ -448,7 +486,7 @@ export interface ResolveFormatInput {
   declaredMimeType?: string | undefined;
   /** Original filename, when present. */
   filename?: string | undefined;
-  /** First bytes of the upload. The whole buffer is fine; only the head is read. */
+  /** The upload. Signatures need only the head; Markdown is checked as a whole. */
   buffer: Uint8Array;
 }
 
@@ -467,16 +505,26 @@ export type ResolveFormatResult =
  *     extension, to choose between DOCX and XLSX — and require that the choice
  *     is ZIP-shaped, so a declaration cannot route arbitrary bytes into
  *     LibreOffice.
- *  3. A declared type that contradicts unambiguous bytes is reported as a
+ *  3. A source named Markdown — by its declared type, or by its extension when
+ *     no supported type is declared — is Markdown when its bytes are UTF-8 text.
+ *     This comes before the sniffed family: a page may open with an HTML tag,
+ *     with `Name: value` lines or with the letters "BM", and is still Markdown.
+ *  4. A declared type that contradicts unambiguous bytes is reported as a
  *     mismatch rather than silently overridden, because a caller who declared
  *     PDF and sent PNG has a bug worth hearing about.
  */
 export function resolveFormat(input: ResolveFormatInput): ResolveFormatResult {
   const sniffed = sniffFamily(input.buffer);
-  const declared = input.declaredMimeType?.split(";", 1)[0]?.trim().toLowerCase() || undefined;
+  const declaredRaw = input.declaredMimeType?.split(";", 1)[0]?.trim().toLowerCase() || undefined;
+  const declared = declaredRaw === MARKDOWN_MIME_ALIAS ? "text/markdown" : declaredRaw;
   const declaredFormat = declared !== undefined ? BY_MIME.get(declared) : undefined;
   const extension = input.filename !== undefined ? extensionOf(input.filename) : "";
   const extensionFormat = extension !== "" ? BY_EXTENSION.get(extension) : undefined;
+
+  const named = declaredFormat ?? extensionFormat;
+  if (named?.kind === "markdown" && sniffed !== "pdf" && isUtf8Text(input.buffer)) {
+    return { ok: true, format: named, sniffed: "text" };
+  }
 
   const unambiguous = formatForFamily(sniffed);
   if (unambiguous !== undefined) {
@@ -522,6 +570,9 @@ export function resolveFormat(input: ResolveFormatInput): ResolveFormatResult {
   }
 
   const guess = declaredFormat ?? extensionFormat;
+  if (guess?.kind === "markdown") {
+    return { ok: false, reason: "The file is named Markdown, but its content is not UTF-8 text." };
+  }
   if (guess !== undefined) {
     return {
       ok: false,
@@ -537,5 +588,6 @@ export function resolveFormat(input: ResolveFormatInput): ResolveFormatResult {
 
 /** Look up a supported format by canonical MIME type. */
 export function formatByMimeType(mimeType: string): SupportedFormat | undefined {
-  return BY_MIME.get(mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "");
+  const type = mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return BY_MIME.get(type === MARKDOWN_MIME_ALIAS ? "text/markdown" : type);
 }

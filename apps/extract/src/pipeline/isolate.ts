@@ -41,6 +41,7 @@ import type {
   DocxHeadingHints,
   EmailRecords,
   EmbeddedSource,
+  MarkdownRecords,
   MboxRecords,
   NativeRecords,
   ParsedVsdx,
@@ -58,6 +59,7 @@ export type IsolateTask =
   | { kind: "docx-embeddings"; buffer: Uint8Array; limits: ZipLimits }
   | { kind: "vsdx"; buffer: Uint8Array; limits: ZipLimits }
   | { kind: "email"; buffer: Uint8Array; msgMaxEmbedDepth?: number }
+  | { kind: "markdown"; buffer: Uint8Array }
   | { kind: "mbox-split"; buffer: Uint8Array }
   | { kind: "mbox-records"; messages: Uint8Array[] }
   | { kind: "zip-guard"; buffer: Uint8Array; limits: ZipLimits };
@@ -70,6 +72,7 @@ export interface IsolateTaskResults {
   "docx-embeddings": { sources: EmbeddedSource[]; warnings: string[] };
   vsdx: ParsedVsdx;
   email: EmailRecords;
+  markdown: MarkdownRecords;
   "mbox-split": Uint8Array[];
   "mbox-records": MboxRecords;
   /** `assertZipWithinLimits` either throws or returns nothing (null on IPC). */

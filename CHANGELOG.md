@@ -18,6 +18,14 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Extract: Markdown as a source format.** `.md`, `.markdown` and `text/markdown` are read
+  natively on the job path, without rendering and without a vision call: headings, lists,
+  tables and code become typed blocks, the file's own heading levels build the outline and
+  the section paths, and sections get summaries even without `SUMMARY_URL`. Markdown
+  attachments of an e-mail, until now only listed by name, are ingested as documents.
+
 ### Fixed
 
 - **Search: nested and equally named sections.** A section unit was identified by its title
