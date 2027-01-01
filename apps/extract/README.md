@@ -198,6 +198,10 @@ Search, so the former `X-Figure-Assets: not-stored` gap is closed. `CONVERTER_TO
 therefore needs `extract.ingest` (and `extract.admin` for Search's `/v2/render` zoom
 path).
 
+`POST /v1/ingest` waits for its job for `SEARCH_TIMEOUT_MS`, at most 240 s and including
+the time in the queue. After that it answers `202` with the job id, so a client must
+handle `200` and `202`.
+
 Use `POST /v1/ingest` when the caller wants a synchronous result, `POST /ingest-file`
 when Search should be the only entry point and polling a job is fine.
 

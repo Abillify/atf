@@ -25,6 +25,13 @@ releases:
   sync seconds after a change to a page, a permission or a group. Needs `webhooks.publicUrl`
   and the API token of an Outline administrator; the interval sync stays as the safety net.
 
+### Fixed
+
+- **Extract: `POST /v1/ingest` answers before clients give up.** The route waited for its
+  job as long as `SEARCH_TIMEOUT_MS` allowed. Above 300 s, Node clients such as the Outpost
+  dropped the connection while the job was still queued, sent the document again and queued
+  a second job. The wait now ends after 240 s at the latest with `202` and the job id.
+
 ## [0.49.0] - 2027-01-01
 
 ### Compatible with

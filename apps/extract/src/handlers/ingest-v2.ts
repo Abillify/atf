@@ -70,6 +70,19 @@ export interface IngestV2Metrics {
 const POLL_INTERVAL_MS = 100;
 
 /**
+ * Longest time `POST /v1/ingest` keeps a caller waiting for the job. Node's
+ * `fetch` gives up after 300 s without response headers. A caller that gives
+ * up sends the document again and queues a second job for it, so the answer
+ * has to leave before that, whatever `SEARCH_TIMEOUT_MS` allows.
+ */
+export const SYNC_INGEST_MAX_WAIT_MS = 240_000;
+
+/** The inline wait for a configured timeout, never above the ceiling. */
+export function syncIngestWaitMs(syncTimeoutMs: number): number {
+  return Math.min(syncTimeoutMs, SYNC_INGEST_MAX_WAIT_MS);
+}
+
+/**
  * Drive one runnable job (the worker's `tick`). Returns true when a job was
  * processed, false when the queue was empty.
  *
@@ -102,7 +115,7 @@ export interface IngestV2HandlerDeps {
   /**
    * How long the inline drive may run before the handler gives up waiting and
    * returns 202 with the job id (the job keeps running in the background).
-   * Milliseconds. Default 120 000.
+   * Milliseconds, capped at {@link SYNC_INGEST_MAX_WAIT_MS}. Default 120 000.
    */
   syncTimeoutMs: number;
 }
@@ -312,7 +325,7 @@ export function createIngestV2Handler(deps: IngestV2HandlerDeps): RequestHandler
       // contract, or the sync budget elapses. Whatever the reason we stop
       // ticking, the job keeps its state in the store and a background worker
       // (production) or a later tick finishes it.
-      const deadline = Date.now() + syncTimeoutMs;
+      const deadline = Date.now() + syncIngestWaitMs(syncTimeoutMs);
       let job: JobRow | null = await store.getJob(id);
       let tooLarge = false;
       while (job !== null && !isTerminal(job.status)) {
