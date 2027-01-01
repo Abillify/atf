@@ -210,6 +210,35 @@ export async function normalizeImageToPage(buffer: Uint8Array): Promise<RasterPa
   };
 }
 
+/** Long edge of an image sent to the model; more detail costs without helping. */
+const MODEL_IMAGE_EDGE = 2000;
+
+/**
+ * Size of an image that came inside a document, or null when it cannot be
+ * decoded. Decodes every pixel, so a truncated file is found here and not when
+ * a later service refuses it.
+ */
+export async function decodableImageSize(buffer: Uint8Array): Promise<{ width: number; height: number } | null> {
+  try {
+    const size = await imageSize(buffer);
+    await sharp(buffer, { failOn: "error", limitInputPixels: MAX_PIXELS }).resize(16, 16, { fit: "inside" }).toBuffer();
+    return size;
+  } catch {
+    return null;
+  }
+}
+
+/** An embedded image as the model gets it: PNG on white, scaled down if large. */
+export async function imageForModel(buffer: Uint8Array): Promise<{ buffer: Uint8Array; mimeType: string }> {
+  const png = await sharp(buffer, { failOn: "error", limitInputPixels: MAX_PIXELS })
+    .rotate()
+    .resize(MODEL_IMAGE_EDGE, MODEL_IMAGE_EDGE, { fit: "inside", withoutEnlargement: true })
+    .flatten({ background: "#ffffff" })
+    .png()
+    .toBuffer();
+  return { buffer: png, mimeType: "image/png" };
+}
+
 /** Dimensions of an already-rendered page, needed to resolve a normalised bbox. */
 export async function imageSize(buffer: Uint8Array): Promise<{ width: number; height: number }> {
   const metadata = await sharp(buffer, { limitInputPixels: MAX_PIXELS }).metadata();

@@ -32,6 +32,9 @@ export const CROPS_STAGE = "crops";
 /** The per-figure Pass-2 stage; keyed per figure. */
 export const FIGURE2_STAGE = "figure2";
 
+/** The description of an image embedded in a native source; keyed per figure. */
+export const IMAGE_STAGE = "image";
+
 /** The per-tile transcription stage; keyed per tile. */
 export const TILED_STAGE = "tiled";
 /**
@@ -79,6 +82,7 @@ export function isModelStage(stage: string): boolean {
   return (
     stage === VISION1_STAGE ||
     stage === FIGURE2_STAGE ||
+    stage === IMAGE_STAGE ||
     stage === TILED_STAGE ||
     stage.startsWith("summary:")
   );

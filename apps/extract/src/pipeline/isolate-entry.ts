@@ -109,7 +109,7 @@ async function dispatch(task: IsolateTask): Promise<unknown> {
         ? native.buildEmailRecords(task.buffer, native.parseMsg(task.buffer, task.msgMaxEmbedDepth))
         : native.buildEmailRecords(task.buffer);
     case "markdown":
-      return native.buildMarkdownRecords(task.buffer);
+      return native.buildMarkdownRecords(task.reference, task.buffer);
     case "mbox-split":
       return native.splitMbox(task.buffer);
     case "mbox-records":

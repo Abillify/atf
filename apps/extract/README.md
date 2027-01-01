@@ -30,7 +30,7 @@ GET  /openapi.json
 | VSDX | LibreOffice → PDF for the page image; on the v2 job path the shape text and connector graph are also read natively from the package |
 | BPMN 2.0 XML | parsed natively into a `process` transcription, no render and no model call; the original XML is kept as a `native:` asset. Only the v2 job path handles it |
 | E-mail (EML, MSG, mbox) | parsed natively (MIME, RFC 2047/2231, any WHATWG charset; Outlook `.msg` via its CFB/MAPI properties) into one page per message: subject, sender/recipients/date and the message's own text — signature removed, quoted history removed only when the quoted message is already in the collection (else kept under "Zitierter Verlauf"), inline replies keep the quoted lines they answer. Attachments (and a `.msg`'s embedded messages) are ingested as documents of their own; an mbox with several messages is split into one child e-mail per message. No render, no model call. Only the v2 job path handles it |
-| Markdown (`.md`, `.markdown`, `text/markdown`) | read natively, no render and no vision call: headings, lists, tables, code and footnotes become typed blocks. The file must be UTF-8 and named Markdown by its type or extension. YAML frontmatter is kept as a code block and its `title`, else a leading level-1 heading, becomes the document title unless the caller sets one. Images stay as links in the text. Only the job path handles it |
+| Markdown (`.md`, `.markdown`, `text/markdown`) | read natively without a render; the vision model is only asked about embedded images: headings, lists, tables, code and footnotes become typed blocks. The file must be UTF-8 and named Markdown by its type or extension. YAML frontmatter is kept as a code block and its `title`, else a leading level-1 heading, becomes the document title unless the caller sets one. Images embedded as `data:` addresses become figures, images behind a link stay a link. Only the job path handles it |
 | PNG, JPEG, GIF, TIFF, BMP, WebP | normalised to a one-page document by sharp |
 
 Types are sniffed from magic bytes, extension and declared `Content-Type` together
@@ -440,6 +440,15 @@ numbers of a hit are these. `MAX_PAGES` counts them. The document pass takes the
 levels from the file and builds the outline, section paths and identifiers. Section and
 document summaries come from the text model when `SUMMARY_URL` is set; without it they are
 the beginning of the section's own text, so Search has section units either way.
+
+Images the file carries in itself (`![alt](data:image/png;base64,…)`, or the reference form
+`![alt][id]` with `[id]: <data:…>`; PNG, JPEG, GIF, WebP up to 20 MiB, at most 300 per file)
+become figure blocks with the original bytes as asset. Each distinct image is one vision call
+that describes it and transcribes its text; it counts against the token budgets. A later job
+of the same document reuses the description of an unchanged image as long as the earlier job
+is kept (`JOB_RETENTION_DAYS`) and the model and prompts are the same. Images under 32 pixels
+on the shorter edge are left out as decoration, damaged ones with a warning. Encoded bytes
+never end up in the text. Images behind an address are not fetched.
 
 **E-mail.** An `.eml` becomes one page per message. `document.begin.email` carries
 Message-ID, In-Reply-To, References and Outlook's Thread-Index root, so Search threads

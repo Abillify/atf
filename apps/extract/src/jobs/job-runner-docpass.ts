@@ -247,9 +247,9 @@ export function createDocpass(env: RunnerEnv, pageSteps:PageSteps) {
   }
 
   /**
-   * Map a summary-stage failure to a job pause outcome, or `null` when it is not
+   * Map a model-stage failure to a job pause outcome, or `null` when it is not
    * a pause-worthy failure (the caller rethrows). A budget exhaustion pauses on
-   * `budget`; a transient text-LLM outage pauses on `dependency` with the
+   * `budget`; a transient model outage pauses on `dependency` with the
    * checkpoint's retry instant, so the auto-resume picks it up once it is due.
    */
   function summaryPauseOutcome(
@@ -258,7 +258,7 @@ export function createDocpass(env: RunnerEnv, pageSteps:PageSteps) {
     page: number,
   ): JobRunOutcome | null {
     if (err instanceof BudgetExhaustedError) {
-      logger.info({ jobId, page }, "Summary paused: token budget exhausted");
+      logger.info({ jobId, page }, "Job paused: token budget exhausted");
       return { status: "paused", reason: "budget" };
     }
     if (err instanceof StageNotDueError) {
@@ -267,12 +267,12 @@ export function createDocpass(env: RunnerEnv, pageSteps:PageSteps) {
     if (err instanceof TransientStageError) {
       logger.warn(
         { jobId, page, err: err.message },
-        "Summary paused: text-LLM unreachable",
+        "Job paused: model unreachable",
       );
       return { status: "paused", reason: "dependency" };
     }
     return null;
   }
 
-  return { runDocumentPass };
+  return { runDocumentPass, pauseOutcomeOf: summaryPauseOutcome };
 }

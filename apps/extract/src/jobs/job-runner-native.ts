@@ -25,12 +25,13 @@ import type { RunnerEnv } from "./job-runner-env.js";
 import type { Emit } from "./job-runner-emit.js";
 import type { Staging } from "./job-runner-staging.js";
 import type { Docpass } from "./job-runner-docpass.js";
+import type { Images } from "./job-runner-images.js";
 import { createExtractiveSummaryGenerator } from "../summary/extractive.js";
 import type { SummaryGenerator } from "../summary/generator.js";
 
 export type Native = ReturnType<typeof createNative>;
 
-export function createNative(env: RunnerEnv, staging:Staging, emit:Emit, docpass: Docpass) {
+export function createNative(env: RunnerEnv, staging:Staging, emit:Emit, docpass: Docpass, images: Images) {
   const { createNativeAssetLoader, emitWithRecovery } = emit;
   const { stageEmitRow } = staging;
   const { assertLive, config, emitter, events, logger, scope, sourceStore, stageHash, store } = env;
@@ -43,6 +44,7 @@ export function createNative(env: RunnerEnv, staging:Staging, emit:Emit, docpass
    * asset-outbox row per referenced asset (in page order, all fenced), then runs
    * the emitting phase directly. `native:` asset bytes (the original `.bpmn`
    * XML) are held in memory for this run and served verbatim by the loader.
+   * Embedded images (Markdown) are described before their page is staged.
    */
   async function runNativeSource(args: {
     job: JobRow;
@@ -86,12 +88,17 @@ export function createNative(env: RunnerEnv, staging:Staging, emit:Emit, docpass
     events.publish({ type: "prepared", jobId: job.id, pageCount });
     await store.setJobStatus(job.id, "processing", null, fence);
 
-    const nativeBytes = new Map(native.nativeAssets.map((a) => [a.assetId, a]));
+    const nativeBytes = new Map(
+      [
+        ...native.nativeAssets.map((a) => ({ ...a, kind: "native" as const })),
+        ...(native.images ?? []).map((i) => ({ ...i, kind: "figure" as const })),
+      ].map((a) => [a.assetId, a]),
+    );
 
     const records = await withUnknownQuotedHistory(job, native);
-    for (const record of records) {
+    for (const built of records) {
       assertLive();
-      const page = record.page;
+      const page = built.page;
       const emitted = await store.getStage("page", {
         job_id: job.id,
         page,
@@ -99,6 +106,20 @@ export function createNative(env: RunnerEnv, staging:Staging, emit:Emit, docpass
       });
       const emittedHash = stageHash(["native-emit", job.source_sha256, page]);
       if (emitted?.status === "done") continue; // staged on a previous run
+      let record = built;
+      try {
+        record = await images.describeImages({
+          job,
+          record: built,
+          images: (native.images ?? []).filter((image) => image.page === page),
+          stageRunner,
+          budget,
+        });
+      } catch (err) {
+        const outcome = docpass.pauseOutcomeOf(err, job.id, page);
+        if (outcome !== null) return outcome;
+        throw err;
+      }
       // Stage every asset the record references (page image, figure, native).
       for (const asset of record.assets) {
         await store.stageAsset(

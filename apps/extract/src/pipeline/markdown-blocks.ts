@@ -74,9 +74,10 @@ export interface MarkdownBlocksOptions {
   source: BlockSource;
   /**
    * Treat `![figure_<id>]` as a figure position (default). False for authored
-   * Markdown, where it is an ordinary image and must stay in the text.
+   * Markdown, where it is an ordinary image and must stay in the text. A set
+   * names the ids that are figure positions; any other stays text.
    */
-  figurePlaceholders?: boolean;
+  figurePlaceholders?: boolean | ReadonlySet<string>;
 }
 
 /** A block before the id/page/source are stamped on. */
@@ -155,7 +156,7 @@ export function markdownToBlocks(markdown: string, options: MarkdownBlocksOption
  * code is cut out first (its content is never interpreted), then HTML tables,
  * then figure placeholders; what remains is parsed line by line.
  */
-function segment(markdown: string, figurePlaceholders: boolean): Segment[] {
+function segment(markdown: string, figurePlaceholders: boolean | ReadonlySet<string>): Segment[] {
   const out: Segment[] = [];
   for (const chunk of splitFences(markdown)) {
     if (chunk.kind === "code") {
@@ -172,7 +173,7 @@ function segment(markdown: string, figurePlaceholders: boolean): Segment[] {
         }
         continue;
       }
-      const pieces = figurePlaceholders ? splitFigures(part.text) : [{ kind: "text" as const, text: part.text }];
+      const pieces = figurePlaceholders !== false ? splitFigures(part.text, figurePlaceholders) : [{ kind: "text" as const, text: part.text }];
       for (const piece of pieces) {
         if (piece.kind === "figure") out.push(piece);
         else for (const draft of parseLines(piece.text)) out.push({ kind: "draft", draft });
@@ -250,10 +251,14 @@ function splitHtmlTables(text: string): Array<{ kind: "text"; text: string } | {
 }
 
 /** Split text around figure placeholders, keeping their positions. */
-function splitFigures(text: string): Array<{ kind: "text"; text: string } | { kind: "figure"; figureId: string }> {
+function splitFigures(
+  text: string,
+  known: true | ReadonlySet<string>,
+): Array<{ kind: "text"; text: string } | { kind: "figure"; figureId: string }> {
   const out: Array<{ kind: "text"; text: string } | { kind: "figure"; figureId: string }> = [];
   let cursor = 0;
   for (const match of text.matchAll(FIGURE_PLACEHOLDER)) {
+    if (known !== true && !known.has((match[1] ?? "").trim())) continue;
     const index = match.index ?? 0;
     if (index > cursor) out.push({ kind: "text", text: text.slice(cursor, index) });
     const id = (match[1] ?? "").trim();

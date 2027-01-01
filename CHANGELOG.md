@@ -37,6 +37,10 @@ releases:
   page. Groups of private collections become the access list; a private collection without a
   mapped group is never uploaded, and earlier copies are removed. Files linked from pages are
   synced as documents, and `embedImages` sends the pages' images along.
+- **Extract: images embedded in Markdown.** Images a Markdown file carries as `data:`
+  addresses become figures: stored as assets, described by the vision model and searchable by
+  what they show and the text in them. Only these files make a vision call, one per image; an
+  edited document takes over the descriptions of its unchanged images.
 
 ### Fixed
 

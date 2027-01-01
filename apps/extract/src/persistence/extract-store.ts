@@ -304,6 +304,8 @@ export interface ExtractStore {
 
   // stage checkpoints
   getStage(unit: StageUnit, key: StageKey): Promise<PageStageRow | null>;
+  /** A finished figure checkpoint with this hash from another job of the same document. */
+  findFigureStageOfReference(jobId: string, stage: string, inputHash: string): Promise<PageStageRow | null>;
   upsertStage(
     unit: StageUnit,
     row: StageUpsert,
@@ -1052,6 +1054,8 @@ export function createExtractStore(
 
     // ── stage checkpoints ─────────────────────────────────────────────────
     getStage: (unit, key) => one<PageStageRow>(q.getStageQuery(unit, key)),
+    findFigureStageOfReference: (jobId, stage, inputHash) =>
+      one<PageStageRow>(q.findFigureStageOfReferenceQuery(jobId, stage, inputHash)),
     async upsertStage(unit, row, fence) {
       const result = await childWrite<PageStageRow>(
         q.upsertStageQuery(unit, row),
