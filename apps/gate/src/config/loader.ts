@@ -529,6 +529,15 @@ export function rejectRemovedOptions(
       }
     }
   }
+  asList(merged.tools).forEach((entry, i) => {
+    const item = asRecord(entry);
+    if (item.type === "taigaApi") {
+      problems.push(
+        `tools[${typeof item.name === "string" ? item.name : i}]: type taigaApi was removed; ` +
+          "use an mcp tool with server.tokenExchange and the server in deploy/examples/gate/taiga-mcp",
+      );
+    }
+  });
   for (const key of ["tools", "mcpServers"] as const) {
     asList(merged[key]).forEach((entry, i) => {
       const item = asRecord(entry);

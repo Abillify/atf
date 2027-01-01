@@ -665,6 +665,7 @@ describe("removed options", () => {
             },
           },
           mcpServers: [{ name: "crm", server: { forwardBearerToken: "yes" } }],
+          tools: [{ name: "task_create", type: "taigaApi", enabled: false }],
         },
         { AUTHORIZATION_ENABLED: "false", TENANT_ISOLATION_DEFAULT_TENANT_ID: "acme" },
       );
@@ -677,6 +678,7 @@ describe("removed options", () => {
       "auth.oauth.allowAnyIssuer was removed",
       "auth.oauth.additionalIssuers[1].allowAnyAudience was removed",
       "mcpServers[crm].server.forwardBearerToken was removed",
+      "tools[task_create]: type taigaApi was removed; use an mcp tool with server.tokenExchange",
     ]) {
       expect(message).toContain(part);
     }

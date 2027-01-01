@@ -189,6 +189,8 @@ jobs:
           bun run atf-config:test
           bun run atf-init:test
           bun test ./scripts/atf-config-mapping.test.ts
+          # The example that replaced the Gate tool type taigaApi.
+          bun test ./deploy/examples/gate/taiga-mcp/server.test.ts
           # The --json document of atf-doctor is planned as a stable surface.
           bun run atf-doctor:test
           # Smoke test of the standalone binary the release workflow ships.

@@ -6,7 +6,6 @@ import { diffToolSchemas, type ToolSchemas } from "@atf/schema-compatibility";
 import type { Annotations, CompositeTool, OutputSchema, ToolConfig } from "../config/schema.ts";
 import { DatabaseToolExecutor, databaseToolDefinition } from "./database-tool.ts";
 import { HttpToolExecutor } from "./http-tool.ts";
-import { TaigaApiToolExecutor } from "./taiga-api-tool.ts";
 import { InlineToolExecutor } from "./inline-tool.ts";
 import { WebhookToolExecutor } from "./webhook-tool.ts";
 import { McpProxyToolExecutor } from "./mcp-proxy-tool.ts";
@@ -14,13 +13,6 @@ import { MqttToolExecutor } from "./mqtt-tool.ts";
 import { CompositeToolExecutor } from "./composite-tool.ts";
 import { CachingToolExecutor } from "./caching-tool.ts";
 import { logger } from "../logger.ts";
-/**
- * The `taigaApi` tool type is product-specific and leaves the generic Gate core
- * (DEPRECATIONS.md). The message follows the documented deprecation format.
- */
-export const TAIGA_API_DEPRECATION =
-  "Tool type taigaApi is deprecated and will be removed in 0.50; use an http tool with " +
-  "transaction-token exchange, or the out-of-tree taigaApi example announced in docs/DEPRECATIONS.md";
 import type { ToolDefinition, ToolExecutor, ToolResult, ToolRuntime } from "./types.ts";
 
 /**
@@ -259,10 +251,6 @@ export class ToolRegistry {
           break;
         case "http":
           executors.set(cfg.name, new HttpToolExecutor(cfg, this.runtime));
-          break;
-        case "taigaApi":
-          logger.warn(TAIGA_API_DEPRECATION, { tool: cfg.name });
-          executors.set(cfg.name, new TaigaApiToolExecutor(cfg, this.runtime));
           break;
         case "inline":
           executors.set(cfg.name, new InlineToolExecutor(cfg, this.runtime));

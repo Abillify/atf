@@ -18,6 +18,22 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Gate example: Taiga as an MCP server**
+  ([`deploy/examples/gate/taiga-mcp/`](deploy/examples/gate/taiga-mcp/README.md)). It creates and
+  updates tasks and sets story points in the name of the calling user, without a service
+  credential. It also shows how a product-specific backend stays outside the Gate: one file
+  without dependencies, called through an `mcp` tool with `tokenExchange`.
+
+### Removed
+
+- **Breaking** (Gate): the tool type `taigaApi`, deprecated since 0.48. A Gate that still has such
+  a tool stops at startup and names it. The example above replaces it, with the same operations,
+  error codes and result fields; steps in
+  [UPGRADE.md](docs/UPGRADE.md#upgrading-from-049-to-050-the-gate-tool-type-taigaapi-is-removed). The `http` tool
+  named as an alternative in the deprecation notice cannot carry the caller's token and is not one.
+
 ## [0.49.1] - 2027-01-01
 
 ### Compatible with
