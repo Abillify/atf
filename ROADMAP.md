@@ -9,9 +9,8 @@ open is the implementation.
 
 - **Road to 1.0.** The release candidate freezes the stability contract
   ([docs/STABILITY.md](docs/STABILITY.md#plan-for-10)); until then minors add no new
-  experimental surface without a decision recorded in an ADR. 0.48 adds three preview rows
-  (verifiable answer seal, `atf init`, compound splitting at ingest) and closes review
-  findings rather than opening new areas.
+  experimental surface without a decision recorded in an ADR. The next
+  minor, 0.50, removes the last deprecated option.
 - **Verifiable answers in every frontend** ([docs/ANSWER-SEAL.md](docs/ANSWER-SEAL.md)): the
   seal ships in Control and as `<atf-answer-seal>`; next is serving the bundle from the
   Runtime so a frontend needs no build step.
@@ -32,16 +31,11 @@ open is the implementation.
   operator roles, evidence key, gVisor), turn on RFC-3161 timestamps where they fit, and
   run `bun run reference:pack` with `atf-verify --reference-pack --min-score 90` against
   it. The tooling is in place; the deployment is the open half.
-- **Knowledge base in Control**
-  ([ADR 0037](docs/adr/0037-knowledge-management-in-control.md)): a read-only view of
-  collections, documents and extraction jobs through a Runtime proxy, scoped to one
-  tenant and audited.
-- **Sandbox containment verified on real gVisor**
+- **Sandbox containment on a production node**
   ([ADR 0064](docs/adr/0064-sandbox-isolation-tiers-and-runner-sidecar.md)): the CI job
-  `sandbox-gvisor` now installs a pinned `runsc` and runs the gVisor integration test, so
-  the tier is exercised in CI; what is left is its first green run on GitHub and
-  containment on a production node that registers gVisor. Kata stays out — it needs
-  nested virtualisation the runners do not have (ADR 0074 decision 7).
+  `sandbox-gvisor` runs the gVisor integration test against a pinned `runsc` and passes.
+  What is left is containment on a production node that registers gVisor. Kata stays
+  out — it needs nested virtualisation the runners do not have (ADR 0074 decision 7).
 
 ## Next
 
@@ -73,4 +67,6 @@ open is the implementation.
   endpoints. Deferred because the payload is binary rather than text: the PII vault
   tokenizes text, so audio needs a decided boundary for what ATF inspects and what it
   only relays, attests and bills. No `/v1/audio/*` route is registered today.
-- **Document content in Control** behind a stricter permission than the metadata view.
+- **Document content in Control**
+  ([ADR 0037](docs/adr/0037-knowledge-management-in-control.md)) behind a stricter permission
+  than the metadata view, which shipped in 0.48.

@@ -332,6 +332,31 @@ These changes apply to every operational profile, including `development` and `s
   upgrade, run `bun run atf-doctor --service runtime --env-file <file>`; a staging
   environment that relied on the old warning now fails with the same message.
 
+## Upgrading from 0.49 to 0.50: the Gate tool type `taigaApi` is removed
+
+Only for a Gate with tools of `type: taigaApi`; find them with `grep -rn taigaApi <config dir>`. From
+0.50 such a Gate stops at startup and names the tools, also when they are disabled. `atf-doctor` of
+the new release (`--service gate --config-dir <dir> --env-file <file>`) reports it beforehand.
+
+The replacement is an example you run yourself:
+[`deploy/examples/gate/taiga-mcp/`](../deploy/examples/gate/taiga-mcp/README.md), a small MCP server
+with the same three operations, the same error codes and the same result fields. The deprecation
+notice also named an `http` tool. That does not work, because the Gate never binds the caller's token
+into an `http` request.
+
+Prepare it while 0.49 is still running, which already supports everything needed:
+
+1. Allow the Gate's client at your identity provider to exchange a caller's token (RFC 8693) for one
+   that Taiga accepts. Its `sub` must lead Taiga to the same account as a normal login, otherwise
+   Taiga may create a second user. The provider's token endpoint must resolve to a public address.
+2. Start the MCP server with `TAIGA_URL` set to the former `apiBaseUrl`.
+3. In each tool, set `type: mcp`, rename `operation` to `targetTool`, drop `apiBaseUrl`,
+   `tokenCacheTtlMs` and `allowPrivateAddress`, and add `server` with `tokenExchange` as in
+   `gate-tools.yaml`. Keep name, scopes, schema and annotations, so policies and approval rules still
+   match. Keep `access: write`: an `mcp` tool defaults to `read`.
+4. With `server.outbound.allowedHosts`, add the MCP server and the identity provider.
+5. Create and change a test task, then upgrade.
+
 ## Generic upgrade procedure
 
 1. Read the release notes of every skipped version (especially the

@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Elastic-2.0
+# SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+#
+# The three former `taigaApi` tools as `mcp` tools. Merge `tools` into the Gate's
+# configuration and set TAIGA_MCP_CLIENT_SECRET in its environment.
+tools:
+  - name: taiga_task_create
+    type: mcp
+    access: write
+    targetTool: task_create
+    requiredScopes: [tools:write]
+    description: >-
+      Create a Taiga task in a user story, in the name of the caller. Not
+      idempotent: never retry after a timeout, the task may already exist.
+    server: &taiga
+      url: https://taiga-mcp.example.com/mcp
+      # Above the limits of the requests the server makes to Taiga.
+      timeoutMs: 100000
+      tokenExchange:
+        issuer: https://idp.example.com
+        clientId: atf-gate
+        clientSecretEnv: TAIGA_MCP_CLIENT_SECRET
+        # The client Taiga itself logs its users in with.
+        audience: taiga
+        scope: openid profile email
+    inputSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        project: { type: integer, minimum: 1 }
+        user_story: { type: integer, minimum: 1 }
+        subject: { type: string, minLength: 1, maxLength: 500 }
+        description: { type: string, maxLength: 50000 }
+        status: { type: integer, minimum: 1 }
+        assigned_to: { type: integer, minimum: 1 }
+      required: [project, user_story, subject]
+
+  - name: taiga_task_update
+    type: mcp
+    access: write
+    targetTool: task_update
+    requiredScopes: [tools:write]
+    description: >-
+      Change the status or the responsible user of a Taiga task, in the name of
+      the caller. `assigned_to: null` removes the assignment.
+    server: *taiga
+    inputSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        task_id: { type: integer, minimum: 1 }
+        status: { type: integer, minimum: 1 }
+        assigned_to:
+          oneOf:
+            - { type: integer, minimum: 1 }
+            - { type: "null" }
+      required: [task_id]
+
+  - name: taiga_story_points_update
+    type: mcp
+    access: write
+    targetTool: story_points_update
+    requiredScopes: [tools:write]
+    description: >-
+      Set the estimate of one project role on a Taiga user story, in the name of
+      the caller. `point_id` is the id of a point value, not the number of points.
+    server: *taiga
+    inputSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        user_story_id: { type: integer, minimum: 1 }
+        role_id: { type: integer, minimum: 1 }
+        point_id: { type: integer, minimum: 1 }
+      required: [user_story_id, role_id, point_id]

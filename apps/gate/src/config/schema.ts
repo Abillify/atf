@@ -874,30 +874,6 @@ export const HttpToolSchema = z.object({
 });
 
 // ---------------------------------------------------------------------------
-// Tool: taigaApi — user-bound OIDC-to-Taiga exchange plus constrained writes
-// ---------------------------------------------------------------------------
-
-export const TaigaApiToolSchema = z.object({
-  name: z.string().min(1),
-  description: z.string().default(""),
-  enabled: boolish.default(true),
-  expose: boolish.default(true),
-  access: z.literal("write").default("write"),
-  type: z.literal("taigaApi"),
-  operation: z.enum(["task_create", "task_update", "story_points_update"]),
-  apiBaseUrl: z.string().url(),
-  timeoutMs: z.coerce.number().int().positive().default(30_000),
-  tokenCacheTtlMs: z.coerce.number().int().positive().max(900_000).default(300_000),
-  /** Permit only this tool's exact configured API hostname to resolve privately (split DNS). */
-  allowPrivateAddress: boolish.default(false),
-  maxResponseBytes: z.coerce.number().int().positive().default(1024 * 1024),
-  inputSchema: InputSchemaSchema.default({ type: "object", properties: {}, required: [] }),
-  outputSchema: OutputSchemaSchema.optional(),
-  annotations: AnnotationsSchema.optional(),
-  requiredScopes: z.array(z.string()).default([]),
-});
-
-// ---------------------------------------------------------------------------
 // Tool: inline (built-in server-side handlers)
 // ---------------------------------------------------------------------------
 
@@ -1291,7 +1267,6 @@ export const CompositeToolSchema = z.object({
 export const ToolConfigSchema = z.discriminatedUnion("type", [
   DatabaseToolSchema,
   HttpToolSchema,
-  TaigaApiToolSchema,
   InlineToolSchema,
   WebhookToolSchema,
   McpProxyToolSchema,
@@ -2034,7 +2009,6 @@ export type RedactRule = z.infer<typeof RedactRuleSchema>;
 export type TracingConfig = z.infer<typeof TracingConfigSchema>;
 export type DatabaseTool = z.infer<typeof DatabaseToolSchema>;
 export type HttpTool = z.infer<typeof HttpToolSchema>;
-export type TaigaApiTool = z.infer<typeof TaigaApiToolSchema>;
 export type InlineTool = z.infer<typeof InlineToolSchema>;
 export type WebhookAuth = z.infer<typeof WebhookAuthSchema>;
 export type WebhookTool = z.infer<typeof WebhookToolSchema>;

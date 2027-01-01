@@ -1375,14 +1375,12 @@ Generated from apps/gate/src/config/schema.ts by bun run config-reference. Keys 
 | `tenantIsolation.sqlValidationMode` | "report" \| "strict" | `"report"` | Semantic SQL tenant-binding diagnostics: report findings or fail readiness. |
 | `tools` | array | — | — |
 | `tools[].access` | "read" \| "write" | `"read"` | — |
-| `tools[].allowPrivateAddress` | boolean | `false` | Permit only this tool's exact configured API hostname to resolve privately (split DNS). |
 | `tools[].annotations` | object | — | — |
 | `tools[].annotations.destructiveHint` | boolean | — | — |
 | `tools[].annotations.idempotentHint` | boolean | — | — |
 | `tools[].annotations.openWorldHint` | boolean | — | — |
 | `tools[].annotations.readOnlyHint` | boolean | — | — |
 | `tools[].annotations.title` | string | — | — |
-| `tools[].apiBaseUrl` | string | — | — |
 | `tools[].authentication` | object | — | — |
 | `tools[].authentication.algorithm` | string | `"sha256"` | HMAC algorithm (default: sha256). |
 | `tools[].authentication.header` | string | `"x-webhook-signature"` | Header carrying the HMAC signature (default: x-webhook-signature). |
@@ -1438,7 +1436,6 @@ Generated from apps/gate/src/config/schema.ts by bun run config-reference. Keys 
 | `tools[].inputSchema.type` | "object" | `"object"` | — |
 | `tools[].maxResponseBytes` | number | — | Maximum size (bytes) of the response body read from the backend before the request is aborted with an error. Guards against unbounded memory use from a large or misbehaving downstream response. Default: 10 MiB. |
 | `tools[].name` | string | — | — |
-| `tools[].operation` | "task_create" \| "task_update" \| "story_points_update" | — | — |
 | `tools[].options` | record | — | — |
 | `tools[].output` | string | — | What the composite returns. A token (e.g. `:steps.final` or `:steps.final.rows`) resolved against the step outputs. Omit to return the last step's raw result. |
 | `tools[].outputSchema` | object | — | — |
@@ -1511,8 +1508,6 @@ Generated from apps/gate/src/config/schema.ts by bun run config-reference. Keys 
 | `tools[].steps[].tool` | string | — | Name of the tool to run (may be `expose: false`). |
 | `tools[].targetTool` | string | — | Name of the tool to call on the downstream server. |
 | `tools[].tenantId` | string | — | Trusted, operator-configured tenant for both inbound storage and reads. |
-| `tools[].timeoutMs` | number | `30000` | — |
-| `tools[].tokenCacheTtlMs` | number | `300000` | — |
 | `tools[].topic` | string | — | Single-topic mode — returns the raw (transformed) value directly. Mutually exclusive with `topics`. Exactly one of `topic` / `topics` must be set; this is enforced at config load time (see loader.ts). |
 | `tools[].topics` | array | — | Multi-topic mode — returns a JSON object with one key per mapping. Use when you need several values in a single tool call. |
 | `tools[].topics[].defaultValue` | unknown | — | Value returned when no message has been received on this topic yet. |
@@ -1521,7 +1516,7 @@ Generated from apps/gate/src/config/schema.ts by bun run config-reference. Keys 
 | `tools[].topics[].transform` | "auto" \| "json" \| "string" \| "number" \| "boolean" | `"auto"` | How the raw payload bytes are converted before returning: auto — try JSON parse; fall back to utf-8 string (default) json — always JSON.parse; error if invalid string — always return as utf-8 string number — parseFloat boolean — "true"/"1"/"yes"/"on" → true, everything else → false |
 | `tools[].transform` | "auto" \| "json" \| "string" \| "number" \| "boolean" | `"auto"` | Transform applied in single-topic mode. |
 | `tools[].ttlSeconds` | number | — | Payload freshness bound. Required by the production gate. |
-| `tools[].type` | "database" \| "http" \| "taigaApi" \| "inline" \| "webhook" \| "mcp" \| "mqtt" \| "composite" | — | — |
+| `tools[].type` | "database" \| "http" \| "inline" \| "webhook" \| "mcp" \| "mqtt" \| "composite" | — | — |
 | `tracing` | object | — | — |
 | `tracing.enabled` | boolean | `false` | — |
 | `tracing.otlpEndpoint` | string | — | OTLP/HTTP exporter endpoint, e.g. http://localhost:4318. |

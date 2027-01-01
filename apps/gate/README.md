@@ -94,8 +94,10 @@ also target SQLite, SQL Server, or Oracle when the deployment supplies the corre
 compatible driver (`sqlite3`/`better-sqlite3`, `tedious`, or `oracledb`) in the built artifact;
 those combinations are not covered by this repository's installed dependency set. Other
 backends are **HTTP**, **MQTT**, **MCP proxy** to another server, **webhook**, **inline** built-in
-handlers, **composite** tools that combine several of the above, and one purpose-built backend,
-[**`taigaApi`**](#the-taigaapi-backend).
+handlers, and **composite** tools that combine several of the above. A backend that needs code of
+its own, for example to write to a product as the calling user, runs as a separate MCP server
+behind an `mcp` tool; [`deploy/examples/gate/taiga-mcp/`](../../deploy/examples/gate/taiga-mcp/)
+shows one.
 
 ```yaml
 tools:
@@ -135,54 +137,6 @@ production gate.
 
 Conditional statements let one tool return different fields for different scopes, so an admin
 view and a user view can share a name without sharing a query.
-
-## The `taigaApi` backend
-
-One backend is not generic: `taigaApi` writes to [Taiga](https://taiga.io) project management.
-It exists because four things it needs cannot be expressed as an `http` tool.
-
-```yaml
-tools:
-  - name: taiga_task_create
-    type: taigaApi
-    operation: task_create        # task_create | task_update | story_points_update
-    apiBaseUrl: https://taiga.example.com
-    requiredScopes: [tools:write]
-    inputSchema:
-      type: object
-      properties:
-        project: { type: integer }
-        user_story: { type: integer }
-        subject: { type: string }
-      required: [project, user_story, subject]
-```
-
-**The caller's identity does the writing.** There is no service credential. The caller's verified
-OIDC access token is exchanged at `POST {apiBaseUrl}/api/v1/auth` for a user-scoped Taiga token,
-so a write is attributable to a person and bounded by *their* Taiga permissions. A request
-without a bearer token is refused with `TAIGA_USER_TOKEN_MISSING`. Exchanged tokens are cached
-per `(apiBaseUrl, issuer, subject, tenant)` and expire with the OIDC token, whichever is sooner.
-
-**Taiga requires optimistic locking.** Every update must carry the current `version`, so
-`task_update` and `story_points_update` are read-modify-write: they `GET` the entity, take its
-`version`, and `PATCH` with it. `story_points_update` additionally merges one role's points into
-the existing points map rather than replacing it. A lost race returns
-`TAIGA_VERSION_CONFLICT` instead of silently overwriting a colleague's edit.
-
-**Responses are field-allowlisted.** Only a fixed set of fields is returned, so a Taiga schema
-change cannot widen what reaches the model. Bodies are read under a byte cap, and HTTP statuses
-map to stable codes (`TAIGA_VALIDATION_FAILED`, `TAIGA_FORBIDDEN`, `TAIGA_NOT_FOUND`, …) rather
-than being passed through.
-
-**`access` is fixed to `write`.** It cannot be declared read, which means response caching never
-applies and the write-side authorization path always runs.
-
-Like `http` and `mcp` tools, `taigaApi` is subject to the outbound host allow-list —
-`server.outbound.allowedHosts` must be non-empty in production. Set `allowPrivateAddress: true`
-only for a split-DNS deployment; it whitelists the exact configured hostname and nothing else.
-
-> This backend has no automated test coverage yet. Treat the token exchange, version handling,
-> and sanitizing as areas to verify against your own Taiga instance before relying on them.
 
 ## Optional language router
 
