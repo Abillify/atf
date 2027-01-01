@@ -1563,6 +1563,17 @@ export function createApp(
     collectionAccessWrite,
     revisionHandlers.commit,
   );
+  // Unlike the ingest routes above, this one needs an existing document, so an
+  // unknown collection is a 404 here.
+  app.post(
+    "/v2/documents/:ref/revisions/:rev/confirm",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
+    authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
+    authorizeWrite,
+    collectionAccessHeader,
+    revisionHandlers.confirm,
+  );
   app.post(
     "/v2/documents/:ref/revisions/:rev/heartbeat",
     // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route

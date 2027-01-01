@@ -37,6 +37,7 @@ describe("OpenAPI · v2 revisions", () => {
     );
     expect(codes(`${REV}/batches/{seq}`, "put", "409")).toContain("REVISION_COMMIT_PENDING");
     expect(codes(`${REV}/heartbeat`, "post", "409")).toContain("REVISION_COMMIT_PENDING");
+    expect(codes(`${REV}/confirm`, "post", "409")).toContain("CONTENT_FINGERPRINT_MISMATCH");
   });
 
   it("documents 503 on every revision operation", () => {

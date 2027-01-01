@@ -17,6 +17,8 @@
  *   GET    /v2/documents/{ref}/revisions/{rev}                revision state
  *   POST   /v2/documents/{ref}/revisions/{rev}/segments/{n}/commit  segment commit
  *   POST   /v2/documents/{ref}/revisions/{rev}/commit         final commit
+ *   POST   /v2/documents/{ref}/revisions/{rev}/confirm        confirm unchanged content
+ *                                                            for a newer version
  *   POST   /v2/documents/{ref}/revisions/{rev}/heartbeat      extend TTL
  *   DELETE /v2/documents/{ref}/revisions/{rev}                abort + cleanup
  *
@@ -28,7 +30,9 @@
 
 import type { RequestHandler } from "express";
 import type { Logger } from "pino";
+import { z } from "zod";
 import {
+  documentVersionSchema,
   EXTRACT_CONTRACT_HEADER,
   EXTRACT_CONTRACT_MAJOR,
   isCompatibleContract,
@@ -153,6 +157,11 @@ function parseSeq(raw: unknown): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
+const confirmRequestSchema = z.object({
+  contentFingerprint: z.string().min(1).max(200),
+  version: documentVersionSchema,
+});
+
 export function createRevisionHandlers(
   store: RevisionStore,
   options: RevisionHandlerOptions,
@@ -163,6 +172,7 @@ export function createRevisionHandlers(
   getState: RequestHandler;
   commitSegment: RequestHandler;
   commit: RequestHandler;
+  confirm: RequestHandler;
   heartbeat: RequestHandler;
   abort: RequestHandler;
 } {
@@ -350,6 +360,38 @@ export function createRevisionHandlers(
         // staged batches to be processed (`pending: true`, `isLatest: false`).
         // The old revision stays visible until then (Requirement 5.11).
         res.status(result.result.pending ? 202 : 200).json(result.result);
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    // POST /v2/documents/{ref}/revisions/{rev}/confirm
+    confirm: async (req, res, next) => {
+      try {
+        const resolved = resolveScope(req, res);
+        if (!resolved) return;
+        const parsed = confirmRequestSchema.safeParse(req.body);
+        if (!parsed.success) {
+          res.status(400).json({
+            error: "Invalid confirm request",
+            code: "INVALID_CONFIRM_REQUEST",
+            issues: parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
+          });
+          return;
+        }
+        const { accessScope } = res.locals as { accessScope: AccessScope };
+        const result = await store.confirmRevision({
+          ...resolved.scope,
+          revisionId: String((req.params as RevisionParams).rev ?? ""),
+          ...parsed.data,
+          mayAccess: (acl) => rowAclAllows(accessScope, acl),
+        });
+        if (!result.ok) {
+          res.status(result.error.status).json({ error: result.error.message, code: result.error.code });
+          return;
+        }
+        const { acl: _acl, ...body } = result.result;
+        res.status(200).json(body);
       } catch (error) {
         next(error);
       }

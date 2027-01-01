@@ -566,6 +566,12 @@ export async function forgetDocument(
 export interface DocumentInfo {
   title?: string;
   version?: DocumentVersion;
+  /**
+   * The latest version the unchanged content was confirmed for
+   * (`POST …/revisions/{rev}/confirm`). Never part of `document.begin`; absent
+   * until the first confirmation.
+   */
+  confirmedVersion?: DocumentVersion;
   email?: EmailHeaders;
   parentReference?: string;
   /** The caller's document attributes (contract 2.2), stored on every unit. */
@@ -607,15 +613,23 @@ export function documentInfoOf(begin: {
   return Object.keys(info).length > 0 ? info : undefined;
 }
 
+/** The producer's content fingerprint (`document.begin.metadata.content_fingerprint`). */
+export function contentFingerprintOf(info: DocumentInfo): string | undefined {
+  const value = info.metadata?.["content_fingerprint"];
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
 /** Parse the persisted `vs_revisions.document_info` defensively. */
 export function parseDocumentInfo(value: unknown): DocumentInfo {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
   const raw = value as Record<string, unknown>;
   const version = asVersion(raw.version);
+  const confirmedVersion = asVersion(raw.confirmedVersion);
   const email = asEmail(raw.email);
   return {
     ...(typeof raw.title === "string" && raw.title !== "" ? { title: raw.title } : {}),
     ...(version ? { version } : {}),
+    ...(confirmedVersion ? { confirmedVersion } : {}),
     ...(email ? { email } : {}),
     ...(typeof raw.parentReference === "string" && raw.parentReference !== ""
       ? { parentReference: raw.parentReference }
@@ -667,9 +681,11 @@ function asEmail(value: unknown): EmailHeaders | undefined {
  * The version order the final switch applies: true when the incoming revision
  * is strictly OLDER than the current one, so it is indexed but must not become
  * the latest. Unknown order (no comparable version) keeps "last ingest wins".
+ * A confirmed version counts as the current one's version: its content is known
+ * to be valid up to there.
  */
 export function isOlderVersion(incoming: DocumentInfo, current: DocumentInfo): boolean {
-  const order = compareDocumentVersions(incoming.version, current.version);
+  const order = compareDocumentVersions(incoming.version, current.confirmedVersion ?? current.version);
   return order !== null && order < 0;
 }
 

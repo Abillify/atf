@@ -156,6 +156,9 @@ describeIfPg("document identity · real postgres", () => {
     text: string;
     sourceId?: string;
     version?: DocumentVersion;
+    metadata?: Record<string, unknown>;
+    /** Accept the final commit before the batches are processed. */
+    leavePending?: boolean;
     email?: EmailHeaders;
     parentReference?: string;
     acl?: { allowedUsers: string[]; allowedGroups: string[] };
@@ -178,6 +181,7 @@ describeIfPg("document identity · real postgres", () => {
       pipeline: { extractor: "test" },
       pageCount: 1,
       ...(args.version ? { version: args.version } : {}),
+      ...(args.metadata ? { metadata: args.metadata } : {}),
       ...(args.email ? { email: args.email } : {}),
       ...(args.parentReference ? { parentReference: args.parentReference } : {}),
     };
@@ -204,7 +208,7 @@ describeIfPg("document identity · real postgres", () => {
       });
       if (!staged.ok) throw new Error(`stage failed: ${staged.error.code} ${JSON.stringify(staged.error.issues)}`);
     }
-    await drain();
+    if (!args.leavePending) await drain();
     const committed = await store.finalCommit({ tenantId: TENANT, collection, revisionId });
     if (!committed.ok) throw new Error(`commit failed: ${committed.error.code}`);
     return { revisionId, ...committed.result };
@@ -471,7 +475,7 @@ describeIfPg("document identity · real postgres", () => {
       const v1 = await ingest({ reference, text: "aktuell eins", version: first });
       expect(await current(reference)).toEqual({
         status: 200,
-        body: { reference, revisionId: v1.revisionId, status: "committed", version: first },
+        body: { reference, revisionId: v1.revisionId, status: "committed", commitPending: false, version: first },
       });
 
       // A staged but uncommitted revision is not live.
@@ -499,6 +503,7 @@ describeIfPg("document identity · real postgres", () => {
         reference: "/cur/ohne.pdf",
         revisionId,
         status: "committed",
+        commitPending: false,
       });
     });
 
@@ -561,11 +566,147 @@ describeIfPg("document identity · real postgres", () => {
         tenantId: TENANT, collection, revisionId, reference, segment: 0, pages: { from: 1, to: 1 },
       });
       expect(segment).toMatchObject({ ok: true });
-      expect((await current(reference)).body).toEqual({ reference, revisionId, status: "partial", version });
+      expect((await current(reference)).body).toEqual({
+        reference, revisionId, status: "partial", commitPending: false, version,
+      });
     });
 
     it("rejects a reference with malformed percent-encoding", async () => {
       expect((await current("/cur/100%.pdf")).status).toBe(400);
+    });
+  });
+
+  describe("POST /v2/documents/{ref}/revisions/{rev}/confirm", () => {
+    const label = (value: string): DocumentVersion => ({ label: value, source: "explicit" });
+    const fingerprint = (value: string) => ({ metadata: { content_fingerprint: value } });
+
+    function app(as: AccessScope = scope) {
+      const a = express();
+      a.use(express.json());
+      a.use((_req, res, next) => {
+        res.locals.accessScope = as;
+        res.locals.resolvedCollection = collection;
+        next();
+      });
+      const handlers = createRevisionHandlers(store, { revisionTtlMs: 60_000, logger });
+      a.get("/v2/documents/:ref", handlers.getDocument);
+      a.post("/v2/documents/:ref/revisions/:rev/confirm", handlers.confirm);
+      return a;
+    }
+    const read = async (reference: string) =>
+      (await request(app()).get(`/v2/documents/${encodeURIComponent(reference)}`)).body;
+    async function confirm(reference: string, revisionId: string, body: object, as?: AccessScope) {
+      const res = await request(app(as))
+        .post(`/v2/documents/${encodeURIComponent(reference)}/revisions/${revisionId}/confirm`)
+        .send(body);
+      return { status: res.status, code: res.body.code, body: res.body };
+    }
+
+    it("records the version without a new revision and keeps the stored one", async () => {
+      const reference = "/conf/doc.md";
+      const { revisionId } = await ingest({ reference, text: "bestaetigt", version: label("1.0"), ...fingerprint("fp-1") });
+      expect(await read(reference)).toEqual({
+        reference, revisionId, status: "committed", commitPending: false,
+        version: label("1.0"), contentFingerprint: "fp-1",
+      });
+
+      const expected = {
+        reference, revisionId, status: "committed", commitPending: false,
+        version: label("1.0"), confirmedVersion: label("2.0"), contentFingerprint: "fp-1",
+      };
+      for (let i = 0; i < 2; i++) {
+        const res = await confirm(reference, revisionId, { contentFingerprint: "fp-1", version: label("2.0") });
+        expect(res).toMatchObject({ status: 200, body: expected });
+        expect(res.body).not.toHaveProperty("acl");
+      }
+      expect(await read(reference)).toEqual(expected);
+      const count = await pool.query(
+        "SELECT count(*)::int AS n FROM vs_revisions WHERE tenant_id = $1 AND collection = $2 AND reference = $3",
+        [TENANT, collection, reference],
+      );
+      expect(count.rows[0].n).toBe(1);
+      expect((await searchTerm("bestaetigt")).map((r) => r.revision_id)).toEqual([revisionId]);
+
+      // An older version arriving late replaces nothing.
+      expect(await confirm(reference, revisionId, { contentFingerprint: "fp-1", version: label("1.5") }))
+        .toMatchObject({ status: 409, code: "DOCUMENT_VERSION_OLDER" });
+      expect(await read(reference)).toEqual(expected);
+    });
+
+    it("counts the confirmed version in the order of later commits", async () => {
+      const reference = "/conf/order.md";
+      const first = await ingest({ reference, text: "eins", version: label("1.0"), ...fingerprint("fp-1") });
+      await confirm(reference, first.revisionId, { contentFingerprint: "fp-1", version: label("3.0") });
+      expect((await ingest({ reference, text: "zwei", version: label("2.0") })).isLatest).toBe(false);
+      expect((await read(reference)).revisionId).toBe(first.revisionId);
+
+      // A new revision starts without a confirmation.
+      const next = await ingest({ reference, text: "vier", version: label("4.0"), ...fingerprint("fp-4") });
+      const body = await read(reference);
+      expect(body).toMatchObject({ revisionId: next.revisionId, contentFingerprint: "fp-4" });
+      expect(body).not.toHaveProperty("confirmedVersion");
+      expect(await confirm(reference, first.revisionId, { contentFingerprint: "fp-1", version: label("5.0") }))
+        .toMatchObject({ status: 409, code: "REVISION_NOT_CURRENT" });
+    });
+
+    it("refuses a different or missing fingerprint and a foreign reference", async () => {
+      const a = await ingest({ reference: "/conf/a.md", text: "a", ...fingerprint("fp-a") });
+      const b = await ingest({ reference: "/conf/b.md", text: "b" });
+      const body = { contentFingerprint: "fp-x", version: label("1.0") };
+      expect(await confirm("/conf/a.md", a.revisionId, body))
+        .toMatchObject({ status: 409, code: "CONTENT_FINGERPRINT_MISMATCH" });
+      expect(await confirm("/conf/b.md", b.revisionId, body))
+        .toMatchObject({ status: 409, code: "CONTENT_FINGERPRINT_MISMATCH" });
+      expect(await confirm("/conf/b.md", a.revisionId, { ...body, contentFingerprint: "fp-a" }))
+        .toMatchObject({ status: 409, code: "REVISION_REFERENCE_MISMATCH" });
+      expect(await confirm("/conf/a.md", "gibt-es-nicht", body))
+        .toMatchObject({ status: 404, code: "REVISION_NOT_FOUND" });
+    });
+
+    it("refuses while another revision waits to be switched", async () => {
+      const reference = "/conf/pending.md";
+      const live = await ingest({ reference, text: "live", version: label("1.0"), ...fingerprint("fp-1") });
+      const next = await ingest({ reference, text: "wartet", version: label("2.0"), leavePending: true });
+      expect(next.pending).toBe(true);
+      expect(await read(reference)).toMatchObject({ revisionId: live.revisionId, commitPending: true });
+      const body = { contentFingerprint: "fp-1", version: label("3.0") };
+      expect(await confirm(reference, live.revisionId, body))
+        .toMatchObject({ status: 409, code: "REVISION_COMMIT_PENDING" });
+      expect(await confirm(reference, next.revisionId, body))
+        .toMatchObject({ status: 409, code: "REVISION_NOT_CURRENT" });
+      await drain();
+      expect(await read(reference)).toMatchObject({ revisionId: next.revisionId, commitPending: false });
+    });
+
+    it("applies the row ACL and the tenant, without revealing the document", async () => {
+      const reference = "/conf/geheim.md";
+      const { revisionId } = await ingest({
+        reference, text: "nur anna", acl: { allowedUsers: ["anna"], allowedGroups: [] }, ...fingerprint("fp-1"),
+      });
+      const as = (userId: string): AccessScope => ({
+        ...scope,
+        principal: { userId, userGroups: [], scopes: [], source: "asserted" },
+        userId,
+        service: false,
+      });
+      const body = { contentFingerprint: "fp-1", version: label("1.0") };
+      const missing = { status: 404, code: "REVISION_NOT_FOUND" };
+      expect(await confirm(reference, revisionId, body, as("bob"))).toMatchObject(missing);
+      expect(await confirm(reference, revisionId, body, { ...scope, tenantId: `${TENANT}-other` })).toMatchObject(missing);
+      expect(await read(reference)).not.toHaveProperty("confirmedVersion");
+      expect((await confirm(reference, revisionId, body, as("anna"))).status).toBe(200);
+    });
+
+    it("validates the body", async () => {
+      for (const body of [
+        {},
+        { contentFingerprint: "", version: label("1.0") },
+        { contentFingerprint: "fp" },
+        { contentFingerprint: "fp", version: { source: "explicit" } },
+      ]) {
+        expect(await confirm("/conf/doc.md", "rev", body))
+          .toMatchObject({ status: 400, code: "INVALID_CONFIRM_REQUEST" });
+      }
     });
   });
 

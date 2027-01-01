@@ -146,10 +146,11 @@ Extract's emitter writes documents through these routes (the OpenAPI document ha
 | `GET /v2/documents/{ref}/revisions/{rev}` | Revision state: `acceptedBatches`, `processedPages`, `missingAssets`, `committedSegments`, `commitPending` |
 | `POST /v2/documents/{ref}/revisions/{rev}/segments/{n}/commit` | Segment commit; a `progressive` revision becomes searchable up to it |
 | `POST /v2/documents/{ref}/revisions/{rev}/commit` | Final commit and atomic switch of the latest revision |
+| `POST /v2/documents/{ref}/revisions/{rev}/confirm` | Record that unchanged content is valid for a newer version, without a new revision |
 | `POST /v2/documents/{ref}/revisions/{rev}/heartbeat` | Extend the TTL of an uncommitted revision |
 | `DELETE /v2/documents/{ref}/revisions/{rev}` | Abort and clean up |
 | `POST /v2/sources/identify` | Register an ingest's source; answers `new`, `new_version` or `duplicate` and the canonical reference |
-| `GET /v2/documents/{ref}` | The revision search serves now: `reference`, `revisionId`, `status` and, when stored, `version` (`{ label?, date?, source }`). 404 `DOCUMENT_NOT_FOUND` without a revision (v1 ingest) or without read access |
+| `GET /v2/documents/{ref}` | The revision search serves now: `reference`, `revisionId`, `status`, `commitPending` and, when stored, `version`, `confirmedVersion` (`{ label?, date?, source }`) and `contentFingerprint`. 404 `DOCUMENT_NOT_FOUND` without a revision (v1 ingest) or without read access |
 | `GET /v2/documents/{ref}/sources` | Every source of a document, indexed ones and skipped duplicates |
 
 Behaviour worth knowing:
@@ -170,6 +171,13 @@ Behaviour worth knowing:
   (`scripts/eval/retrieval.ts`) before and after, and raise `RERANK_CANDIDATE_MULTIPLIER` if recall drops.
   The conversion maps a component to 1 when it is > 0 (pgvector), while new writes map >= 0 to 1;
   the two differ only for components that are exactly 0.
+- **Confirming unchanged content.** A producer may send a fingerprint of its content as
+  `document.begin.metadata.content_fingerprint`. When only the version changed, it posts
+  `{ contentFingerprint, version }` to `/confirm` instead of uploading again. `version` keeps naming
+  the upload, `confirmedVersion` the latest confirmation, and later commits are ordered against the
+  confirmed one. Search hits keep returning `version`. A conflict answers 409 and changes nothing:
+  the revision is not current, another commit is pending, the fingerprint differs, or the version is
+  older. The caller needs write scope and read access to the document (row ACL).
 - A revision may name a collection that does not exist yet. The batch worker creates it on the
   first batch, with the embedding's vector size and the defaults of the v1 ingest paths
   (`FTS_LANGUAGE`, quantization, sparse vocabulary, embedding model provenance).

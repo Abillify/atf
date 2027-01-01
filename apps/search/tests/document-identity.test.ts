@@ -87,6 +87,9 @@ describe("document info", () => {
     expect(isOlderVersion(v("2.0"), v("2.0"))).toBe(false);
     expect(isOlderVersion(v("3.0"), v("2.0"))).toBe(false);
     expect(isOlderVersion({}, v("2.0"))).toBe(false);
+    const confirmed = { ...v("1.0"), confirmedVersion: { label: "3.0", source: "explicit" as const } };
+    expect(isOlderVersion(v("2.0"), confirmed)).toBe(true);
+    expect(isOlderVersion(v("3.0"), confirmed)).toBe(false);
   });
 });
 

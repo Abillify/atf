@@ -104,5 +104,6 @@ describe("writing the first revision of a new collection", () => {
         code: "COLLECTION_NOT_FOUND",
       });
     }
+    expect(await call("POST", `${REVISION}/confirm`)).toEqual({ status: 404, code: "COLLECTION_NOT_FOUND" });
   });
 });
