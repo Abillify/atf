@@ -20,7 +20,7 @@
 import { createHash } from "node:crypto";
 import express from "express";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Pool } from "pg";
 import { pino } from "pino";
 import type { DocumentVersion, EmailHeaders } from "@atf/extract-contract";
@@ -647,6 +647,65 @@ describeIfPg("document identity · real postgres", () => {
       expect(body).not.toHaveProperty("confirmedVersion");
       expect(await confirm(reference, first.revisionId, { contentFingerprint: "fp-1", version: label("5.0") }))
         .toMatchObject({ status: 409, code: "REVISION_NOT_CURRENT" });
+    });
+
+    it("reads and confirms a reference with umlauts in either Unicode form", async () => {
+      const reference = "/conf/Übersicht/Verträge & Größen.md".normalize("NFC");
+      const { revisionId } = await ingest({ reference, text: "umlaute", version: label("1.0"), ...fingerprint("fp-u") });
+      const decomposed = reference.normalize("NFD");
+      expect(decomposed).not.toBe(reference);
+      for (const form of [reference, decomposed]) {
+        expect(await read(form)).toMatchObject({ reference, revisionId });
+        expect(await confirm(form, revisionId, { contentFingerprint: "fp-u", version: label("2.0") }))
+          .toMatchObject({ status: 200, body: { reference, confirmedVersion: label("2.0") } });
+      }
+    });
+
+    it("waits for a concurrent switch and then refuses the superseded revision", async () => {
+      const reference = "/conf/race.md";
+      const old = await ingest({ reference, text: "vorher", version: label("1.0"), ...fingerprint("fp-1") });
+      // The final switch of another revision, held open: supersede the current
+      // row and move the pointer in one uncommitted transaction.
+      const other = await pool.connect();
+      try {
+        await other.query("BEGIN");
+        await other.query(
+          "UPDATE vs_revisions SET status = 'superseded' WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3",
+          [TENANT, collection, old.revisionId],
+        );
+        await other.query(
+          `INSERT INTO vs_revisions (tenant_id, collection, revision_id, reference, status)
+           VALUES ($1, $2, 'race-next', $3, 'committed')`,
+          [TENANT, collection, reference],
+        );
+        await other.query(
+          `UPDATE vs_document_revisions SET current_revision_id = 'race-next'
+            WHERE tenant_id = $1 AND collection = $2 AND reference = $3`,
+          [TENANT, collection, reference],
+        );
+        const pid = (await other.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+        const pending = confirm(reference, old.revisionId, { contentFingerprint: "fp-1", version: label("2.0") });
+        // Commit only once the confirmation is provably blocked on this lock.
+        await vi.waitFor(async () => {
+          const blocked = await pool.query(
+            "SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+            [pid],
+          );
+          expect(blocked.rows.length).toBe(1);
+        }, { timeout: 5_000, interval: 20 });
+        await other.query("COMMIT");
+        expect(await pending).toMatchObject({ status: 409, code: "REVISION_NOT_CURRENT" });
+      } finally {
+        await other.query("ROLLBACK").catch(() => {});
+        other.release();
+      }
+      const row = await pool.query(
+        `SELECT document_info->'confirmedVersion' AS confirmed FROM vs_revisions
+          WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3`,
+        [TENANT, collection, old.revisionId],
+      );
+      expect(row.rows[0].confirmed).toBeNull();
+      expect(await read(reference)).toMatchObject({ revisionId: "race-next" });
     });
 
     it("refuses a different or missing fingerprint and a foreign reference", async () => {

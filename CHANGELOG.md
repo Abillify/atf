@@ -48,6 +48,10 @@ versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBI
   `document.begin.metadata.content_fingerprint`. `GET /v2/documents/{ref}` also returns
   `commitPending`, `confirmedVersion` and `contentFingerprint`. Later commits are ordered against the
   confirmed version. Needs write scope and read access to the document. No migration.
+- **Confirmed version in search hits**: `POST /v2/search` and the MCP `search` tool in v2 mode return
+  `confirmed_version` (string: label, else date) when the hit's revision was confirmed for a later
+  version. `version` keeps naming the upload. `POST /search` and MCP calls without v2 parameters are
+  unchanged.
 - **Knowledge view backend** (ADR 0037): Runtime serves `GET /monitoring/knowledge/collections`,
   `/documents`, `/summaries`, `/stats`, `/jobs` and `/jobs/:id`, a read-only proxy to Search
   and Extract metadata under the new operator permission `knowledge:read` (operator and admin).

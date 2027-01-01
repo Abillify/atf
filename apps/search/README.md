@@ -93,6 +93,8 @@ The response is `{ results: [...] }`. Each hit carries `score`, `unit_id`, `unit
   hit's revision. `version` is the label, else the date. Hits ingested without a revision use a
   `version` or `document_version` string from their metadata and carry no `version_info`. Both
   fields are absent when no version is known. The MCP `search` tool returns them in v2 mode.
+- `confirmed_version`: the latest version the unchanged content was confirmed for (label, else
+  date), absent until the first confirmation. The MCP `search` tool returns it in v2 mode.
 - `revision_state: "partial"` with `pages_available` when the hit comes from a still-growing
   progressive revision, and `group` when `group_by` merged hits.
 
@@ -175,7 +177,7 @@ Behaviour worth knowing:
   `document.begin.metadata.content_fingerprint`. When only the version changed, it posts
   `{ contentFingerprint, version }` to `/confirm` instead of uploading again. `version` keeps naming
   the upload, `confirmedVersion` the latest confirmation, and later commits are ordered against the
-  confirmed one. Search hits keep returning `version`. A conflict answers 409 and changes nothing:
+  confirmed one. Search hits return both, as `version` and `confirmed_version`. A conflict answers 409 and changes nothing:
   the revision is not current, another commit is pending, the fingerprint differs, or the version is
   older. The caller needs write scope and read access to the document (row ACL).
 - A revision may name a collection that does not exist yet. The batch worker creates it on the

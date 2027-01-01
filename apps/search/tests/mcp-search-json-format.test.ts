@@ -114,10 +114,12 @@ describe("MCP search tool · JSON formatting", () => {
     const stored = {
       revision_id: "r1",
       document_version: { label: "3.7.1", date: "2026-12-31", source: "explicit" },
+      confirmed_version: { label: "3.8.0", source: "explicit" },
     };
     const v2 = JSON.parse(await searchText(undefined, { include_assets: "none" }, stored));
     expect(v2.results[0].version).toBe("3.7.1");
     expect(v2.results[0].version_info).toEqual(stored.document_version);
+    expect(v2.results[0].confirmed_version).toBe("3.8.0");
 
     // Legacy output is byte-identical with and without a stored version.
     expect(await searchText(undefined, {}, stored)).toBe(await searchText(undefined));
@@ -127,5 +129,6 @@ describe("MCP search tool · JSON formatting", () => {
     const v2 = JSON.parse(await searchText(undefined, { include_assets: "none" }));
     expect(v2.results[0]).not.toHaveProperty("version");
     expect(v2.results[0]).not.toHaveProperty("version_info");
+    expect(v2.results[0]).not.toHaveProperty("confirmed_version");
   });
 });
