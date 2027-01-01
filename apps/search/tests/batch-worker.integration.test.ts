@@ -32,6 +32,7 @@ import type {
 import { createPostgresClient, type PostgresClient } from "../src/postgres-client.js";
 import { createRevisionStore, type RevisionStore } from "../src/revision-store.js";
 import { createBatchWorker } from "../src/batch-worker.js";
+import type { AccessScope } from "../src/access-scope.js";
 import { collectionTableName } from "../src/collection-ddl.js";
 import type { InjectionClassifierClient } from "../src/injection-classifier-client.js";
 
@@ -599,6 +600,69 @@ describeIfPg("batch worker · real postgres", () => {
   });
 
   // ── task 3.4: ts_ident population + vs_identifiers indexing ────────────────
+
+  it("makes a nested section reachable from get_outline down to its text", async () => {
+    const reference = "/nested.md";
+    const created = await store.createRevision({ tenantId: TENANT, collection, reference, ttlMs: 60_000 });
+    if (!created.ok) throw new Error("create failed");
+    const revisionId = created.result.revision.revisionId;
+    const sectionPath = ["Handbuch", "2 Lager"];
+    const records = [
+      {
+        type: "page",
+        page: 1,
+        size: { wPt: 595, hPt: 842 },
+        class: "text",
+        blocks: [{ type: "paragraph", id: "p1-b1", page: 1, text: "Der Text zum Lager.", sectionPath }],
+      },
+      {
+        type: "document.end",
+        reference,
+        pageCount: 1,
+        outline: [
+          { sectionId: "s1-1", level: 1, title: "Handbuch", pageStart: 1 },
+          { sectionId: "s1-2", level: 2, numbering: "2", title: "Lager", pageStart: 1 },
+        ],
+        summaries: [
+          { scope: "section", id: "s1-1", summary: "Alles" },
+          { scope: "section", id: "s1-2", summary: "Lager kurz" },
+        ],
+      },
+    ];
+    for (const [seq, record] of records.entries()) {
+      const body = Buffer.from(`${JSON.stringify(record)}\n`);
+      const contentDigest = createHash("sha256").update(body).digest("hex");
+      const staged = await store.stageBatch({ tenantId: TENANT, collection, revisionId, seq, body, contentDigest, ttlMs: 60_000 });
+      expect(staged.ok).toBe(true);
+    }
+    const worker = createBatchWorker(pool, fakeEmbeddingClient(), { intervalMs: 0, onlyTenantId: TENANT });
+    await worker.drain(5);
+    worker.stop();
+
+    const scope: AccessScope = {
+      principal: { userId: undefined, userGroups: [], scopes: [], source: "asserted" },
+      userId: undefined,
+      userGroups: [],
+      tenantId: TENANT,
+      scopes: [],
+      service: true,
+    };
+    // The revision is not committed here, so read across versions.
+    const outline = await pg.getOutline(collection, scope, reference, { includeAllVersions: true });
+    if (!outline.ok) throw new Error("outline failed");
+    const nested = outline.result.entries.find((entry) => entry.heading === "2 Lager");
+    expect(nested).toMatchObject({ depth: 2, section_path: sectionPath });
+
+    const units = await pg.getSectionUnits(
+      collection,
+      scope,
+      reference,
+      { sectionId: nested?.section_id ?? "" },
+      { includeAllVersions: true },
+    );
+    if (!units.ok) throw new Error("section failed");
+    expect(units.result.map((unit) => unit.content).join("\n")).toContain("Der Text zum Lager.");
+  });
 
   it("populates ts_ident on upsert and indexes document.end.identifiers into vs_identifiers", async () => {
     // A page whose paragraph carries a code, then a trailing document.end batch

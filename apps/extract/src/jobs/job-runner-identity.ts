@@ -169,15 +169,13 @@ export function createIdentity(env: RunnerEnv, support: Support) {
           "Version detection by the text model failed",
         ),
     });
-    if (email !== undefined) {
-      const title = prepared.native?.title;
+    const title = typeof cfg.title !== "string" ? prepared.native?.title : undefined;
+    if (email !== undefined || title !== undefined) {
       await store.patchJobConfig(
         job.id,
         {
-          [EMAIL_KEY]: email,
-          ...(typeof cfg.title !== "string" && title !== undefined
-            ? { title }
-            : {}),
+          ...(email !== undefined ? { [EMAIL_KEY]: email } : {}),
+          ...(title !== undefined ? { title } : {}),
         },
         scope().fence,
       );

@@ -28,7 +28,7 @@ import {
 	figureLocalId,
 	pageLocalId,
 } from "@atf/extract-contract";
-import { buildBpmnRecords } from "../src/pipeline/native/index.js";
+import { buildBpmnRecords, buildMarkdownRecords } from "../src/pipeline/native/index.js";
 import { createFakeJobStore, type FakeJobStore } from "./job-store-fake.js";
 import { testLogger, TINY_PNG } from "./helpers.js";
 import { createLeaseGuard } from "../src/jobs/lease.js";
@@ -2872,4 +2872,84 @@ describe("job-runner · blank and refused pages", () => {
     expect(outcome).not.toEqual({ status: "completed" });
     expect((await visionRow(store, job.id, 1))?.next_attempt_at).not.toBeNull();
   });
+});
+
+describe("job-runner · Markdown source", () => {
+	const TEXT = `# Handbuch\n\nEinleitung.\n\n## Anmeldung\n\n${"Ein ganzer Satz zur Anmeldung. ".repeat(20)}\n\n`.concat(
+		Array.from({ length: 40 }, (_, i) => `Absatz ${i} ${"Wort ".repeat(60)}.`).join("\n\n"),
+		"\n\n## Abmeldung\n\nKurz.\n",
+	);
+
+	function prepared(): PreparedSource {
+		const built = buildMarkdownRecords(new TextEncoder().encode(TEXT));
+		const fail = async (): Promise<never> => {
+			throw new Error("a Markdown source is never rendered");
+		};
+		return {
+			pageCount: built.records.length,
+			native: { ...built, documentPass: true },
+			docxHeadingHints: null,
+			vsdxStructure: null,
+			pdfPath: null,
+			home: "",
+			format: { mimeType: "text/markdown", extensions: [".md"], kind: "markdown", family: "text", label: "Markdown" },
+			render: fail,
+			pageSizePt: fail,
+			renderRegion: fail,
+			renderFigureCrop: fail,
+			async close() {},
+		};
+	}
+
+	async function start(store: FakeJobStore) {
+		const job = await seedClaimedJob(store);
+		await store.setJobStatus(job.id, "preparing");
+		return { ...job, status: "preparing" as const };
+	}
+
+	it("stages enriched pages, outline and summaries without a model call", async () => {
+		const store = createFakeJobStore();
+		const job = await start(store);
+		const vision = fakeVision();
+		const outcome = await makeRunner(store, prepared(), vision).run(runnerCtx(store, job));
+		expect(outcome).toEqual({ status: "completed" });
+		expect(vision.calls).toEqual([]);
+
+		const batches = store.peekEmitBatches(job.id);
+		expect(batches.length).toBeGreaterThan(1);
+		const last = batches.at(-1)?.payload as { record: { blocks: Array<{ sectionPath?: string[] }> } } | undefined;
+		expect(last?.record.blocks.at(-1)?.sectionPath).toEqual(["Handbuch", "Abmeldung"]);
+
+		const state = (await store.latestDocpassState(job.id))?.state as
+			| { summaries: Array<{ scope: string; summary: string }> }
+			| undefined;
+		const summaries = state?.summaries ?? [];
+		expect(summaries.filter((s) => s.scope === "section")).toHaveLength(3);
+		expect(summaries.some((s) => s.scope === "section" && s.summary === "Kurz.")).toBe(true);
+		expect(summaries.filter((s) => s.scope === "document")).toHaveLength(1);
+		expect((await store.getJob(job.id))?.config).toMatchObject({ title: "Handbuch" });
+	});
+
+	it("reaches the same result when it is interrupted in the document pass and resumed", async () => {
+		const clean = createFakeJobStore();
+		const cleanJob = await start(clean);
+		await makeRunner(clean, prepared(), fakeVision()).run(runnerCtx(clean, cleanJob));
+
+		const store = createFakeJobStore();
+		const job = await start(store);
+		const commit = store.commitDocpassPage.bind(store);
+		let commits = 0;
+		store.commitDocpassPage = async (...args) => {
+			if (++commits === 2) throw new Error("crash");
+			return commit(...args);
+		};
+		await expect(makeRunner(store, prepared(), fakeVision()).run(runnerCtx(store, job))).rejects.toThrow("crash");
+		await makeRunner(store, prepared(), fakeVision()).run(runnerCtx(store, job));
+
+		const payloads = (s: FakeJobStore, id: string) => s.peekEmitBatches(id).map((b) => b.payload);
+		expect(payloads(store, job.id)).toEqual(payloads(clean, cleanJob.id));
+		expect((await store.latestDocpassState(job.id))?.state).toEqual(
+			(await clean.latestDocpassState(cleanJob.id))?.state,
+		);
+	});
 });

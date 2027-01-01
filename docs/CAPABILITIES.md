@@ -204,7 +204,7 @@ which is the form Search indexes. It is an optional service: retrieval works wit
 callers that already hold Markdown.
 
 - **Formats.** PDF, DOC, DOCX, XLS, XLSX, PPTX, VSDX, HTML, PNG, JPEG, GIF, TIFF, BMP and WebP,
-  plus BPMN 2.0 XML and e-mail (EML, MSG, mbox) on the v2 job path. Office documents and HTML are
+  plus BPMN 2.0 XML, e-mail (EML, MSG, mbox) and Markdown on the v2 job path. Office documents and HTML are
   laid out by LibreOffice first, so the rendered formats funnel through one PDF page loop and page
   numbers, page images and text offsets agree across them; BPMN, e-mail and a chart-free XLSX are
   parsed natively (no render, no model call). The v2 path delivers its result to Search as NDJSON
