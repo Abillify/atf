@@ -72,6 +72,7 @@ import { runInTenantTransaction, operatorPoolFor, withOperatorTransaction } from
 import type { RowAcl } from "./access-scope.js";
 import { collectionTableName } from "./collection-ddl.js";
 import {
+  contentFingerprintOf,
   documentInfoOf,
   forgetDocument,
   isOlderVersion,
@@ -196,8 +197,23 @@ export interface CurrentRevision {
   reference: string;
   /** `committed`, or `partial` while a first progressive revision is growing. */
   status: RevisionStatus;
+  /** True while any revision of the document has an accepted, unswitched commit. */
+  commitPending: boolean;
   version?: DocumentVersion;
+  /** The latest version this unchanged revision was confirmed for. */
+  confirmedVersion?: DocumentVersion;
+  /** `document.begin.metadata.content_fingerprint`, as the producer sent it. */
+  contentFingerprint?: string;
   acl: RowAcl;
+}
+
+export interface ConfirmRevisionInput extends RevisionScope {
+  revisionId: string;
+  /** Must equal the stored fingerprint: proof that the content is unchanged. */
+  contentFingerprint: string;
+  version: DocumentVersion;
+  /** Row-ACL check; a refused revision is reported as missing. */
+  mayAccess: (acl: RowAcl) => boolean;
 }
 
 export interface RevisionStore {
@@ -214,6 +230,11 @@ export interface RevisionStore {
    * must check `acl` before revealing that the document exists.
    */
   getCurrentRevision(scope: RevisionScope): Promise<RevisionStoreResult<CurrentRevision | null>>;
+  /**
+   * Record that the current revision's content is also valid for `version`,
+   * without a new revision. Idempotent for the same version.
+   */
+  confirmRevision(input: ConfirmRevisionInput): Promise<RevisionStoreResult<CurrentRevision>>;
   commitSegment(input: CommitSegmentInput): Promise<RevisionStoreResult<CommitResult>>;
   finalCommit(input: FinalCommitInput): Promise<RevisionStoreResult<FinalCommitResult>>;
   abortRevision(
@@ -740,13 +761,9 @@ export function createRevisionStore(pool: Pool): RevisionStore {
 
     async getCurrentRevision(scope): Promise<RevisionStoreResult<CurrentRevision | null>> {
       return withTenantClient(scope.tenantId, async (client) => {
-        const res = await client.query<
-          Pick<RevisionRowRaw, "revision_id" | "reference" | "status" | "allowed_users" | "allowed_groups"> & {
-            version: unknown;
-          }
-        >(
+        const res = await client.query<CurrentRevisionRow>(
           `SELECT r.revision_id, r.reference, r.status, r.allowed_users, r.allowed_groups,
-                  r.document_info->'version' AS version
+                  r.document_info
              FROM ${POINTER} p
              JOIN ${REVISIONS} r
                ON r.tenant_id = p.tenant_id AND r.collection = p.collection
@@ -757,14 +774,52 @@ export function createRevisionStore(pool: Pool): RevisionStore {
         );
         const row = res.rows[0];
         if (!row) return null;
-        const { version } = parseDocumentInfo({ version: row.version });
-        return {
-          revisionId: row.revision_id,
-          reference: row.reference,
-          status: row.status,
-          ...(version ? { version } : {}),
-          acl: { allowedUsers: row.allowed_users ?? [], allowedGroups: row.allowed_groups ?? [] },
-        };
+        return toCurrentRevision(
+          row,
+          await hasPendingCommit(client, scope.tenantId, scope.collection, row.reference),
+        );
+      });
+    },
+
+    async confirmRevision(input): Promise<RevisionStoreResult<CurrentRevision>> {
+      const { tenantId, collection, revisionId, contentFingerprint, version } = input;
+      return withTenantClient(tenantId, async (client) => {
+        // The row lock serialises with the final switch of another revision:
+        // it supersedes this row in the transaction that moves the pointer.
+        const revision = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
+        if (!revision || !input.mayAccess(rowAclOf(revision))) throw notFound();
+        assertReference(revision, input.reference);
+        const conflict = (code: string, message: string) =>
+          new RevisionStoreThrow({ status: 409, code, message });
+        const pointer = await loadPointer(client, tenantId, collection, revision.reference);
+        if (revision.status !== "committed" || pointer !== revisionId) {
+          throw conflict("REVISION_NOT_CURRENT", "only the document's current, committed revision can be confirmed");
+        }
+        // An accepted commit will replace this revision as soon as its batches
+        // are processed; a confirmation would be lost with it.
+        if (await hasPendingCommit(client, tenantId, collection, revision.reference)) {
+          throw conflict("REVISION_COMMIT_PENDING", "another revision of the document is waiting to be switched");
+        }
+        const info = parseDocumentInfo(revision.document_info);
+        if (contentFingerprintOf(info) !== contentFingerprint) {
+          throw conflict("CONTENT_FINGERPRINT_MISMATCH", "the stored content fingerprint differs or is missing");
+        }
+        // Same rule as the final switch: an older version arriving late never
+        // replaces a newer one.
+        if (isOlderVersion({ version }, info)) {
+          throw conflict("DOCUMENT_VERSION_OLDER", "the document already carries a newer version");
+        }
+        const updated = await client.query<RevisionRowRaw>(
+          `UPDATE ${REVISIONS}
+              SET document_info = jsonb_set(document_info, '{confirmedVersion}', $4::jsonb),
+                  modified = NOW()
+            WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3
+            RETURNING *`,
+          [tenantId, collection, revisionId, JSON.stringify(version)],
+        );
+        const row = updated.rows[0];
+        if (!row) throw notFound();
+        return toCurrentRevision(row, false);
       });
     },
 
@@ -1446,6 +1501,47 @@ interface RevisionRowRaw {
   allowed_groups?: string[] | null;
   created: Date;
   modified: Date;
+}
+
+type CurrentRevisionRow = Pick<
+  RevisionRowRaw,
+  "revision_id" | "reference" | "status" | "allowed_users" | "allowed_groups" | "document_info"
+>;
+
+function rowAclOf(row: Pick<RevisionRowRaw, "allowed_users" | "allowed_groups">): RowAcl {
+  return { allowedUsers: row.allowed_users ?? [], allowedGroups: row.allowed_groups ?? [] };
+}
+
+function toCurrentRevision(row: CurrentRevisionRow, commitPending: boolean): CurrentRevision {
+  const info = parseDocumentInfo(row.document_info);
+  const contentFingerprint = contentFingerprintOf(info);
+  return {
+    revisionId: row.revision_id,
+    reference: row.reference,
+    status: row.status,
+    commitPending,
+    ...(info.version ? { version: info.version } : {}),
+    ...(info.confirmedVersion ? { confirmedVersion: info.confirmedVersion } : {}),
+    ...(contentFingerprint !== undefined ? { contentFingerprint } : {}),
+    acl: rowAclOf(row),
+  };
+}
+
+/** True when a revision of the document has an accepted commit that is not switched yet. */
+async function hasPendingCommit(
+  client: PoolClient,
+  tenantId: string,
+  collection: string,
+  reference: string,
+): Promise<boolean> {
+  const res = await client.query(
+    `SELECT 1 FROM ${REVISIONS}
+      WHERE tenant_id = $1 AND collection = $2 AND reference = $3
+        AND commit_state = 'requested' AND status = ANY($4)
+      LIMIT 1`,
+    [tenantId, collection, reference, UNCOMMITTED],
+  );
+  return res.rows.length > 0;
 }
 
 interface BatchRowRaw {

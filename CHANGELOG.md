@@ -32,6 +32,12 @@ releases:
   version is live. Read scope and the document's row ACL apply; an unreadable document answers
   404 like a missing one. The revision routes and `GET /v2/documents/{ref}/sources` now answer
   400 instead of 500 for a reference with malformed percent-encoding.
+- **Confirm unchanged documents**: `POST /v2/documents/{ref}/revisions/{rev}/confirm` records that
+  the current revision is also valid for a newer version, without a new revision. The caller sends
+  `{ contentFingerprint, version }`; the fingerprint must match the one stored from
+  `document.begin.metadata.content_fingerprint`. `GET /v2/documents/{ref}` also returns
+  `commitPending`, `confirmedVersion` and `contentFingerprint`. Later commits are ordered against the
+  confirmed version. Needs write scope and read access to the document. No migration.
 - **Knowledge view backend** (ADR 0037): Runtime serves `GET /monitoring/knowledge/collections`,
   `/documents`, `/summaries`, `/stats`, `/jobs` and `/jobs/:id`, a read-only proxy to Search
   and Extract metadata under the new operator permission `knowledge:read` (operator and admin).

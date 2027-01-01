@@ -225,6 +225,10 @@ const REVISION_ERROR_CODES = [
   "REVISION_CLOSED",
   "REVISION_COMMITTED",
   "REVISION_COMMIT_PENDING",
+  "REVISION_NOT_CURRENT",
+  "CONTENT_FINGERPRINT_MISMATCH",
+  "DOCUMENT_VERSION_OLDER",
+  "INVALID_CONFIRM_REQUEST",
   "BATCH_CONFLICT",
   "BATCH_DIGEST_CONFLICT",
   "BATCH_VALIDATION_FAILED",
@@ -241,6 +245,47 @@ const REVISION_ERROR_CODES = [
 ] as const;
 
 type RevisionErrorCode = (typeof REVISION_ERROR_CODES)[number];
+
+const documentVersionObject = (description: string) => ({
+  type: "object",
+  description,
+  required: ["source"],
+  properties: {
+    label: { type: "string" },
+    date: { type: "string" },
+    source: { type: "string" },
+  },
+});
+
+/** Body of `GET /v2/documents/{ref}` and of a successful confirm. */
+const currentRevisionSchema = {
+  type: "object",
+  required: ["reference", "revisionId", "status", "commitPending"],
+  properties: {
+    reference: { type: "string" },
+    revisionId: { type: "string" },
+    status: {
+      type: "string",
+      description: "`committed`, or `partial` while a first progressive revision is still growing.",
+    },
+    commitPending: {
+      type: "boolean",
+      description:
+        "True while a revision of the document has an accepted final commit that is not switched yet; it may replace this one.",
+    },
+    version: documentVersionObject(
+      "The stored version; has a label, a date or both. Absent when none is stored.",
+    ),
+    confirmedVersion: documentVersionObject(
+      "The latest version the unchanged content was confirmed for. Absent until a confirm.",
+    ),
+    contentFingerprint: {
+      type: "string",
+      description:
+        "`document.begin.metadata.content_fingerprint` as the producer sent it. Absent when it sent none.",
+    },
+  },
+};
 
 const revisionErrorSchema = {
   type: "object",
@@ -2805,6 +2850,99 @@ export function buildOpenApiSpec(serverUrl: string) {
           },
         },
       },
+      "/v2/documents/{ref}/revisions/{rev}/confirm": {
+        post: {
+          tags: ["Revisions v2"],
+          operationId: "confirmRevision",
+          summary: "Confirm unchanged content for a newer version",
+          description:
+            "Records that the content of the current revision is also valid for `version`, without a " +
+            "new revision. The caller proves with `contentFingerprint` that it holds the same content. " +
+            "The stored `version` stays; `confirmedVersion` is set and counts in the version order of " +
+            "later commits. Search hits keep returning the stored `version`. Idempotent.",
+          parameters: [
+            {
+              name: "ref",
+              in: "path",
+              required: true,
+              description: "URL-encoded document reference.",
+              schema: { type: "string" },
+            },
+            {
+              name: "rev",
+              in: "path",
+              required: true,
+              schema: { type: "string" },
+            },
+            {
+              name: "X-Collection",
+              in: "header",
+              required: false,
+              schema: { type: "string" },
+            },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["contentFingerprint", "version"],
+                  properties: {
+                    contentFingerprint: { type: "string", minLength: 1, maxLength: 200 },
+                    version: {
+                      type: "object",
+                      description: "Needs a label, a date or both.",
+                      required: ["source"],
+                      properties: {
+                        label: { type: "string", minLength: 1, maxLength: 200 },
+                        date: {
+                          type: "string",
+                          minLength: 1,
+                          maxLength: 64,
+                          description: "`YYYY-MM-DD` or RFC 3339.",
+                        },
+                        source: {
+                          type: "string",
+                          enum: ["explicit", "page_label", "page_date", "llm", "source_modified"],
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            "200": {
+              description: "Confirmed; the current revision",
+              content: { "application/json": { schema: currentRevisionSchema } },
+            },
+            "400": revisionError("Missing or malformed reference or body.", ["INVALID_CONFIRM_REQUEST"]),
+            "401": { description: "Unauthenticated" },
+            "403": { description: "Not authorized for the tenant/collection" },
+            "404": revisionError(
+              "No such revision, or the caller may not read the document. An unknown collection answers `COLLECTION_NOT_FOUND`.",
+              ["REVISION_NOT_FOUND"],
+            ),
+            "409": revisionError(
+              "Nothing was confirmed: the revision is not the current committed one, another revision " +
+                "is waiting to be switched, the fingerprint differs or none is stored, the document " +
+                "already carries a newer version, or the revision belongs to a different document " +
+                "reference. Read the document again and decide.",
+              [
+                "REVISION_NOT_CURRENT",
+                "REVISION_COMMIT_PENDING",
+                "CONTENT_FINGERPRINT_MISMATCH",
+                "DOCUMENT_VERSION_OLDER",
+                "REVISION_REFERENCE_MISMATCH",
+              ],
+            ),
+            "502": revisionError("Database error.", ["POSTGRES_SQL_ERROR"]),
+            "503": revisionError("Database unreachable; retry.", REVISION_503),
+          },
+        },
+      },
       "/v2/documents/{ref}/revisions/{rev}/heartbeat": {
         post: {
           tags: ["Revisions v2"],
@@ -2975,7 +3113,8 @@ export function buildOpenApiSpec(serverUrl: string) {
           operationId: "getDocumentCurrentRevision",
           summary: "The current revision of a document",
           description:
-            "The revision search serves for the document: its id, status and stored version. " +
+            "The revision search serves for the document: its id, status, stored and confirmed version " +
+            "and the producer's content fingerprint. " +
             "During an ingest it names the previous revision until the final commit has switched. " +
             "Documents ingested through the v1 API have no revision and answer 404, as does a " +
             "document whose row ACL does not admit the caller.",
@@ -2999,30 +3138,7 @@ export function buildOpenApiSpec(serverUrl: string) {
               description: "The current revision",
               content: {
                 "application/json": {
-                  schema: {
-                    type: "object",
-                    required: ["reference", "revisionId", "status"],
-                    properties: {
-                      reference: { type: "string" },
-                      revisionId: { type: "string" },
-                      status: {
-                        type: "string",
-                        description:
-                          "`committed`, or `partial` while a first progressive revision is still growing.",
-                      },
-                      version: {
-                        type: "object",
-                        description:
-                          "The stored version; has a label, a date or both. Absent when none is stored.",
-                        required: ["source"],
-                        properties: {
-                          label: { type: "string" },
-                          date: { type: "string" },
-                          source: { type: "string" },
-                        },
-                      },
-                    },
-                  },
+                  schema: currentRevisionSchema,
                 },
               },
             },
