@@ -1800,6 +1800,7 @@ export function createApp(
     "/admin/stats",
     // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     operatorReadAuth,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeAdmin,
     collectionAccessQuery,
     adminStatsHandler,
@@ -1810,13 +1811,16 @@ export function createApp(
     "/documents",
     // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     operatorReadAuth,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.listDocuments,
   );
   app.get(
     "/documents/content",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.getDocuments,
@@ -1825,6 +1829,7 @@ export function createApp(
     "/document",
     // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.getDocument,
@@ -1842,6 +1847,7 @@ export function createApp(
     "/summaries",
     // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     operatorReadAuth,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.getSummaries,
@@ -1850,6 +1856,7 @@ export function createApp(
     "/summary",
     // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.getSummary,
