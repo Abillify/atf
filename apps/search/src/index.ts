@@ -1355,6 +1355,7 @@ export function createApp(
     }
     rateLimiter.middleware(req, res, next);
   });
+  // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
   app.get("/", webAuthMiddleware, (_req: Request, res: Response) => {
     const nonce = createCspNonce();
     res.set(htmlPageSecurityHeaders(nonce));
@@ -1813,6 +1814,7 @@ export function createApp(
   );
   app.get(
     "/document",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
     authorizeRead,
     collectionAccessQuery,
@@ -1822,6 +1824,7 @@ export function createApp(
     "/folders",
     // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     operatorReadAuth,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.listFolders,
@@ -1836,6 +1839,7 @@ export function createApp(
   );
   app.get(
     "/summary",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
     authorizeRead,
     collectionAccessQuery,
@@ -1845,6 +1849,7 @@ export function createApp(
     "/collection-stats",
     // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     operatorReadAuth,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.collectionStats,

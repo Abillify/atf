@@ -962,6 +962,7 @@ export function createApp(
 
   // Browser entry points are limited like the API: /login checks a token,
   // so it must not be open to unthrottled guessing.
+  // codeql[js/missing-rate-limiting] rateLimiter.middleware guards this route
   app.get("/", rateLimiter.middleware, webAuth, (_req: Request, res: Response) => {
     const nonce = createCspNonce();
     res.set(htmlPageSecurityHeaders(nonce));
