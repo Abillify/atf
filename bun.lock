@@ -122,9 +122,9 @@
     },
     "apps/outpost": {
       "name": "@atf/outpost",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
-        "@atf/outpost-core": "workspace:0.2.0",
+        "@atf/outpost-core": "workspace:0.3.0",
         "pino": "10.4.0",
       },
       "devDependencies": {
@@ -138,7 +138,7 @@
     },
     "apps/outpost-desktop": {
       "name": "@atf/outpost-desktop",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
         "@tauri-apps/api": "2.13.0",
         "lucide-react": "1.77.0",
@@ -366,7 +366,7 @@
     },
     "packages/outpost-core": {
       "name": "@atf/outpost-core",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
         "@atf/extract-contract": "workspace:2.5.0",
         "chokidar": "6.0.0",
