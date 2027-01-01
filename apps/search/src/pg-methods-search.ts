@@ -452,7 +452,7 @@ export function createSearchMethods(ctx: PgFactoryCtx) {
                 }
               }
             }
-            // v2 only: the stored document version, resolved once for all
+            // v2 only: the stored and confirmed version, resolved once for all
             // distinct revisions in this same tenant transaction.
             if (searchOptions?.documentVersions === true) {
               const versions = await loadRevisionVersions(
@@ -462,10 +462,12 @@ export function createSearchMethods(ctx: PgFactoryCtx) {
                 revisionIds,
               );
               for (const sr of searchResults) {
-                const version = sr.revision_id
+                const found = sr.revision_id
                   ? versions.get(sr.revision_id)
                   : undefined;
-                if (version) sr.document_version = version;
+                if (found?.version) sr.document_version = found.version;
+                if (found?.confirmedVersion)
+                  sr.confirmed_version = found.confirmedVersion;
               }
             }
           }

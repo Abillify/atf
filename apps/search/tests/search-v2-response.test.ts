@@ -372,6 +372,17 @@ describe("shapeHitV2 · document version", () => {
 		expect(Object.keys(hit.version_info ?? {})).toEqual(["date", "source"]);
 	});
 
+	it("returns the confirmed version next to the stored one, as label or date", () => {
+		const stored = { label: "3.7.1", source: "explicit" };
+		const confirmed = { label: "3.8.0", date: "2027-01-15", source: "explicit" };
+		const hit = shape({ revision_id: "r1", document_version: stored, confirmed_version: confirmed });
+		expect(hit).toMatchObject({ version: "3.7.1", version_info: stored, confirmed_version: "3.8.0" });
+		expect(
+			shape({ revision_id: "r1", confirmed_version: { date: "2027-01-15", source: "explicit" } }).confirmed_version,
+		).toBe("2027-01-15");
+		expect(shape({ revision_id: "r1", document_version: stored })).not.toHaveProperty("confirmed_version");
+	});
+
 	it("omits both fields without a version, never substituting a timestamp", () => {
 		for (const extra of [{}, { revision_id: "r1" }]) {
 			const hit = shape({ ...extra, valid_from: new Date() });

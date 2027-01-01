@@ -10,9 +10,8 @@
  * no pool — every helper is a deterministic function of its arguments.
  */
 
-import type { DocumentVersion } from "@atf/extract-contract";
 import type pino from "pino";
-import { parseDocumentInfo } from "./document-identity.js";
+import { parseDocumentInfo, type DocumentInfo } from "./document-identity.js";
 import type { Metadata } from "./metadata.js";
 import type { PoolClient } from "pg";
 import type { ChunkInfo, DocumentPoint, NavUnitRow, SearchCursor } from "./pg-types.js";
@@ -453,10 +452,13 @@ export async function annotatePartialRevisions(
   return out;
 }
 
+/** The versions a revision carries: as ingested, and as last confirmed. */
+type RevisionVersions = Pick<DocumentInfo, "version" | "confirmedVersion">;
+
 /**
- * The stored document versions (`vs_revisions.document_info.version`) of a set
- * of revisions, in one query. Revisions without a version are absent from the
- * map. Scoped to the full primary key prefix on top of RLS; without a tenant
+ * The stored and the confirmed document version (`vs_revisions.document_info`)
+ * of a set of revisions, in one query. Revisions with neither are absent from
+ * the map. Scoped to the full primary key prefix on top of RLS; without a tenant
  * nothing is looked up, because a revision id alone does not name one row.
  */
 export async function loadRevisionVersions(
@@ -464,19 +466,30 @@ export async function loadRevisionVersions(
   tenantId: string | undefined,
   collection: string,
   revisionIds: string[],
-): Promise<Map<string, DocumentVersion>> {
-  const out = new Map<string, DocumentVersion>();
+): Promise<Map<string, RevisionVersions>> {
+  const out = new Map<string, RevisionVersions>();
   const tenant = tenantId?.trim();
   if (!tenant || revisionIds.length === 0) return out;
-  const res = await client.query<{ revision_id: string; version: unknown }>(
-    `SELECT revision_id, document_info->'version' AS version FROM vs_revisions
+  const res = await client.query<{ revision_id: string; version: unknown; confirmed_version: unknown }>(
+    `SELECT revision_id, document_info->'version' AS version,
+            document_info->'confirmedVersion' AS confirmed_version
+       FROM vs_revisions
       WHERE tenant_id = $1 AND collection = $2 AND revision_id = ANY($3)
-        AND document_info->'version' IS NOT NULL`,
+        AND (document_info->'version' IS NOT NULL
+             OR document_info->'confirmedVersion' IS NOT NULL)`,
     [tenant, collection, revisionIds],
   );
   for (const row of res.rows) {
-    const { version } = parseDocumentInfo({ version: row.version });
-    if (version) out.set(row.revision_id, version);
+    const { version, confirmedVersion } = parseDocumentInfo({
+      version: row.version,
+      confirmedVersion: row.confirmed_version,
+    });
+    if (version || confirmedVersion) {
+      out.set(row.revision_id, {
+        ...(version ? { version } : {}),
+        ...(confirmedVersion ? { confirmedVersion } : {}),
+      });
+    }
   }
   return out;
 }

@@ -374,6 +374,7 @@ describeIfPg("/v2/search document version · real postgres", () => {
 		reference: string,
 		text: string,
 		version?: DocumentVersion,
+		metadata?: Record<string, unknown>,
 	): Promise<string> {
 		const created = await store.createRevision({
 			tenantId,
@@ -397,6 +398,7 @@ describeIfPg("/v2/search document version · real postgres", () => {
 				pipeline: { extractor: "test" },
 				pageCount: 1,
 				...(version ? { version } : {}),
+				...(metadata ? { metadata } : {}),
 			},
 			{
 				type: "page",
@@ -594,6 +596,44 @@ describeIfPg("/v2/search document version · real postgres", () => {
 		expect(hit?.content).toContain("Umschalttest neu");
 	});
 
+	it("names the confirmed version until a new revision replaces it, v2 only", async () => {
+		const reference = "/c/confirmed.pdf";
+		const find = { query: "Bestaetigungstest", hybrid: true };
+		const label = (value: string): DocumentVersion => ({ label: value, source: "explicit" });
+		const revisionId = await ingest(tenantA, reference, "Bestaetigungstest alt", label("1.0"), {
+			content_fingerprint: "fp-1",
+		});
+		expect((await hits(tenantA, find)).get(reference)).not.toHaveProperty("confirmed_version");
+		const confirmed = await store.confirmRevision({
+			tenantId: tenantA,
+			collection,
+			reference,
+			revisionId,
+			contentFingerprint: "fp-1",
+			version: label("2.0"),
+			mayAccess: () => true,
+		});
+		expect(confirmed.ok).toBe(true);
+		expect((await hits(tenantA, find)).get(reference)).toMatchObject({
+			version: "1.0",
+			confirmed_version: "2.0",
+		});
+		const v1 = await request(app(tenantA))
+			.post("/search")
+			.set("x-collection", collection)
+			.set("content-type", "text/plain")
+			.send("Bestaetigungstest");
+		expect(v1.status).toBe(200);
+		expect(v1.body.results.length).toBeGreaterThan(0);
+		for (const result of v1.body.results) {
+			expect(result).not.toHaveProperty("confirmed_version");
+		}
+		await ingest(tenantA, reference, "Bestaetigungstest neu", label("3.0"));
+		const next = (await hits(tenantA, find)).get(reference);
+		expect(next?.version).toBe("3.0");
+		expect(next).not.toHaveProperty("confirmed_version");
+	});
+
 	it("never returns another tenant's version, even for the same revision id", async () => {
 		const own = await ingest(tenantB, "/b/own.pdf", "Wartungshandbuch B");
 		await ingest(tenantB, "/b/versioned.pdf", "Wartungshandbuch B2", {
@@ -615,13 +655,17 @@ describeIfPg("/v2/search document version · real postgres", () => {
 					tenantId,
 					col,
 					own,
-					JSON.stringify({ version: { label: "FOREIGN", source: "explicit" } }),
+					JSON.stringify({
+						version: { label: "FOREIGN", source: "explicit" },
+						confirmedVersion: { label: "FOREIGN", source: "explicit" },
+					}),
 				],
 			);
 		}
 		const page = await hits(tenantB);
 		expect([...page.keys()].sort()).toEqual(["/b/own.pdf", "/b/versioned.pdf"]);
 		expect(page.get("/b/own.pdf")).not.toHaveProperty("version");
+		expect(page.get("/b/own.pdf")).not.toHaveProperty("confirmed_version");
 		expect(page.get("/b/versioned.pdf")?.version).toBe("B-9");
 	});
 });

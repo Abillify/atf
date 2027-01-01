@@ -3694,6 +3694,11 @@ export function buildOpenApiSpec(serverUrl: string) {
                               description:
                                 "Version of the document the hit comes from: the stored label, else the stored date. Hits ingested without a revision (v1) use a `version` or `document_version` string from their metadata. Absent when no version is known.",
                             },
+                            confirmed_version: {
+                              type: "string",
+                              description:
+                                "Latest version the unchanged content was confirmed for (`POST /v2/documents/{ref}/revisions/{rev}/confirm`): the label, else the date. Absent until the first confirmation.",
+                            },
                             version_info: {
                               type: "object",
                               description:

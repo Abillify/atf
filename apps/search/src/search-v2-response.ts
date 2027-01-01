@@ -16,7 +16,7 @@
  *     navigation: { prev?, next?, section_id?, prev_unit_id?, next_unit_id?,
  *                   parent_unit_id? },
  *     evidence?: { chunk_id?, block_ids?, char_start?, … },
- *     version?, version_info?: { label?, date?, source },
+ *     version?, version_info?: { label?, date?, source }, confirmed_version?,
  *     revision_state?, pages_available?, group? }
  *
  * `version` / `version_info` name the document version the hit comes from. The
@@ -24,7 +24,9 @@
  * its label, else its date. A row without a revision (v1 ingest) falls back to
  * a `version` / `document_version` string in its metadata, without
  * `version_info`. Without a version both fields are absent: `modified` and
- * `valid_from` are never presented as a version.
+ * `valid_from` are never presented as a version. `confirmed_version` is the
+ * latest version the unchanged content was confirmed for (label, else date),
+ * absent until the first confirmation.
  *
  * Deviations from the §7.2 example, kept deliberately:
  *  - `pages` is `{ start, end }` rather than `[start, end]`: the retrieval
@@ -119,6 +121,8 @@ export interface SearchHitV2 {
 	version?: string;
 	/** The stored version as ingested; absent for v1 rows without a revision. */
 	version_info?: DocumentVersion;
+	/** Latest version the unchanged content was confirmed for; label, else date. */
+	confirmed_version?: string;
 	/** `partial` when the hit comes from a still-growing progressive revision (Req 6.4). */
 	revision_state?: "partial";
 	/** Committed page ranges of a partial revision, e.g. "1–2750" (Req 6.4). */
@@ -388,6 +392,15 @@ export function versionOf(
 	return {};
 }
 
+/** The confirmed version of a hit as a string, or no field without one. */
+function confirmedVersionOf(
+	result: SearchResult,
+): Pick<SearchHitV2, "confirmed_version"> {
+	const confirmed = result.confirmed_version;
+	const value = confirmed?.label ?? confirmed?.date;
+	return value === undefined ? {} : { confirmed_version: value };
+}
+
 /** Shape a single pipeline result into the v2 hit. */
 export function shapeHitV2(
 	result: ExpandedSearchResult & { group?: ResultGroupInfo },
@@ -408,6 +421,7 @@ export function shapeHitV2(
 		content: result.content,
 		injection_score: result.injection_score ?? null,
 		...versionOf(result),
+		...confirmedVersionOf(result),
 		...(result.expanded ? { expanded: result.expanded } : {}),
 		navigation: navigationOf(result),
 	};

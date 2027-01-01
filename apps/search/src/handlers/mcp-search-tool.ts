@@ -656,6 +656,9 @@ export function registerSearchTool(opts: McpToolContext): void {
                 ...(v2.group ? { group: v2.group } : {}),
                 ...(v2.version ? { version: v2.version } : {}),
                 ...(v2.version_info ? { version_info: v2.version_info } : {}),
+                ...(v2.confirmed_version
+                  ? { confirmed_version: v2.confirmed_version }
+                  : {}),
                 ...(v2.revision_state
                   ? { revision_state: v2.revision_state }
                   : {}),

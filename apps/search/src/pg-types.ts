@@ -41,8 +41,9 @@ export interface SearchOptions {
    */
   identifiers?: string[];
   /**
-   * Load the stored version of every hit's revision into
-   * {@link SearchResult.document_version} (one extra query per search). Only
+   * Load the stored and the confirmed version of every hit's revision into
+   * {@link SearchResult.document_version} and
+   * {@link SearchResult.confirmed_version} (one extra query per search). Only
    * v2 hits and the evidence pack set it: v1 `/search` serialises `SearchResult` as is, so an
    * unconditional field would change its response. Default: false.
    */
@@ -362,6 +363,11 @@ export interface SearchResult {
    * and the revision has a version.
    */
   document_version?: DocumentVersion;
+  /**
+   * The latest version the unchanged revision was confirmed for
+   * (`POST …/revisions/{rev}/confirm`). Set under the same condition.
+   */
+  confirmed_version?: DocumentVersion;
   /**
    * `partial` when the hit comes from a partially-visible `progressive` revision
    * (Requirement 6.4). Mirrors `evidence.revision_state`. Absent otherwise.
