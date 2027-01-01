@@ -56,6 +56,16 @@ export interface RecordedAclRequest {
   allowedGroups: string[];
 }
 
+/** One direct ingest with every header it carried. */
+export interface RecordedIngest extends RecordedAclRequest {
+  headers: Record<string, string>;
+}
+
+/** One job request with its whole body. */
+export interface RecordedJobRequest extends RecordedAclRequest {
+  body: Record<string, unknown>;
+}
+
 /** Decode a `base64:`-prefixed comma list the way Extract's readListHeader does. */
 function readListHeader(headers: Headers, name: string): string[] {
   let value = headers.get(name) ?? "";
@@ -126,9 +136,9 @@ export class FakeExtract {
   readonly patches: RecordedPatch[] = [];
   readonly requests: Array<{ method: string; url: string }> = [];
   /** Every `POST /v1/ingest` with the decoded `X-Allowed-*` lists. */
-  readonly ingests: RecordedAclRequest[] = [];
+  readonly ingests: RecordedIngest[] = [];
   /** Every `POST /v2/jobs` body with its access lists. */
-  readonly jobRequests: RecordedAclRequest[] = [];
+  readonly jobRequests: RecordedJobRequest[] = [];
   whoamiResponse: WhoamiResponse;
   ingestMode: "sync" | "async";
   ingestSkipped: boolean;
@@ -315,6 +325,7 @@ export class FakeExtract {
       reference,
       allowedUsers: requestedUsers,
       allowedGroups: requestedGroups,
+      headers: Object.fromEntries(headers),
     });
     if (this.ingestMode === "async") {
       const jobId = `job-${this.nextJobId++}`;
@@ -329,7 +340,8 @@ export class FakeExtract {
       return jsonResponse(202, { status: "accepted", job_id: jobId, reference }, aclHeaders);
     }
     const existing = this.documents.get(collection)?.get(reference);
-    const skipped = this.ingestSkipped || existing === sha;
+    // As in the real service: known content is skipped unless detection is off.
+    const skipped = this.ingestSkipped || (existing === sha && headers.get("x-dedup") !== "off");
     this.storeDocument(collection, reference, sha);
     return jsonResponse(
       200,
@@ -528,6 +540,7 @@ export class FakeExtract {
       reference,
       allowedUsers: list("allowedUsers"),
       allowedGroups: list("allowedGroups"),
+      body,
     });
     return jsonResponse(
       201,

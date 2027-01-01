@@ -59,6 +59,24 @@ Extract applies the access list as requested only when the Outpost token carries
 
 When the effective ACL of a document changes — the source list is edited or a per-document list differs — the Outpost re-uploads the document so Extract applies the new access list. Content that did not change is otherwise skipped. Sync states written before this feature carry no ACL digest and are treated as "unknown": they do not trigger a mass re-upload, and the digest is recorded with the next real update.
 
+## Duplicate detection and document attributes
+
+`dedup` on a source sets the duplicate detection Extract applies to its documents:
+
+```yaml
+sources:
+  - type: local
+    id: client-notes
+    path: /sources/client-notes
+    dedup: "off"
+```
+
+- `auto` (default) skips the same file, the same text, and a near-identical text of the same document;
+- `exact` skips the same file and the same text only;
+- `off` indexes every document. Use it when separate documents may legitimately hold the same text and each must be findable on its own; `auto` indexes such a text once and records the other places as additional sources.
+
+`tags` and `metadata` of a source apply to all its documents. An adapter may add a title, tags, metadata and a version per document: its tags are added to the source's, its metadata wins key by key, and its title replaces the file name as the title (the file name still tells Extract the format). When these, or the link of a document that has any of them, change while the content does not, the Outpost sends the document again, with detection off for that one upload, because Extract would otherwise skip it as already indexed. Editing the `tags` or `metadata` of a source in the configuration does not re-send its documents; the new values arrive with each document's next change.
+
 ## SharePoint and OneDrive
 
 The `sharepoint` source mirrors a SharePoint Online document library or a OneDrive for Business account through Microsoft Graph. Authentication is OAuth2 client credentials against `https://login.microsoftonline.com/<tenantId>/oauth2/v2.0/token` with the scope `https://graph.microsoft.com/.default`; the app secret (or certificate) is read from a file only and never appears in the configuration itself.

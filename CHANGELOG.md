@@ -25,6 +25,13 @@ releases:
   tables and code become typed blocks, the file's own heading levels build the outline and
   the section paths, and sections get summaries even without `SUMMARY_URL`. Markdown
   attachments of an e-mail, until now only listed by name, are ingested as documents.
+- **Outpost: duplicate detection per source.** `dedup: auto | exact | off` on a source
+  replaces the fixed `auto`, which stays the default.
+- **Outpost: title, tags, metadata and version per document.** A source adapter can supply
+  them with each item; they are combined with the source's configured tags and metadata, and
+  a change is sent to Extract even when the content is the same. For such documents a
+  changed link counts as well. The existing adapters
+  supply none, so their uploads are unchanged and no sync state is invalidated.
 
 ### Fixed
 

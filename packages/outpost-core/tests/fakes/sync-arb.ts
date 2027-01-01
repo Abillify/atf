@@ -21,21 +21,6 @@ export const itemNameArb: fc.Arbitrary<string> = fc
   .string({ minLength: 1, maxLength: 60 })
   .filter((s) => s.trim() !== "");
 
-export const itemArb: fc.Arbitrary<SourceItem> = fc.record({
-  quellId: quellIdArb,
-  name: itemNameArb,
-  size: fc.nat({ max: 200_000_000 }),
-  // fc.date can produce an Invalid Date, hence timestamps as integers.
-  modified: fc
-    .integer({ min: 946_684_800_000, max: 2_051_222_400_000 })
-    .map((ms) => new Date(Math.floor(ms / 1000) * 1000)),
-  marker: fc.string({ minLength: 1, maxLength: 40 }),
-  link: fc.option(fc.webUrl(), { nil: undefined }),
-  mimeType: fc.option(fc.constantFrom("application/pdf", "text/plain", "image/png"), {
-    nil: undefined,
-  }),
-});
-
 /** Tag/ACL values without commas: Extract uses `readListHeader` (comma = separator). */
 const listValueArb: fc.Arbitrary<string> = fc
   .stringMatching(/^[A-Za-z0-9 .\-\u00e4\u00f6\u00fc\u00df]{1,20}$/)
@@ -50,6 +35,26 @@ export const metadataArb: fc.Arbitrary<Record<string, string>> = fc
     { maxKeys: 4 },
   );
 
+export const itemArb: fc.Arbitrary<SourceItem> = fc.record({
+  quellId: quellIdArb,
+  name: itemNameArb,
+  size: fc.nat({ max: 200_000_000 }),
+  // fc.date can produce an Invalid Date, hence timestamps as integers.
+  modified: fc
+    .integer({ min: 946_684_800_000, max: 2_051_222_400_000 })
+    .map((ms) => new Date(Math.floor(ms / 1000) * 1000)),
+  marker: fc.string({ minLength: 1, maxLength: 40 }),
+  link: fc.option(fc.webUrl(), { nil: undefined }),
+  mimeType: fc.option(fc.constantFrom("application/pdf", "text/plain", "image/png"), {
+    nil: undefined,
+  }),
+  title: fc.option(fc.string({ maxLength: 600 }), { nil: undefined }),
+  // Any characters, commas included: an adapter passes on what users typed.
+  tags: fc.option(fc.array(fc.string({ maxLength: 250 }), { maxLength: 5 }), { nil: undefined }),
+  metadata: fc.option(metadataArb, { nil: undefined }),
+  version: fc.option(fc.string({ maxLength: 250 }), { nil: undefined }),
+});
+
 export const sourceConfigArb: fc.Arbitrary<SourceConfig> = fc
   .record({
     type: fc.constantFrom("local" as const, "s3" as const, "gdrive" as const, "dropbox" as const),
@@ -57,6 +62,7 @@ export const sourceConfigArb: fc.Arbitrary<SourceConfig> = fc
     collection: fc.option(collectionArb, { nil: undefined }),
     tags: fc.option(tagsArb, { nil: undefined }),
     metadata: fc.option(metadataArb, { nil: undefined }),
+    dedup: fc.option(fc.constantFrom("auto" as const, "exact" as const, "off" as const), { nil: undefined }),
     allowedUsers: fc.option(fc.array(listValueArb, { maxLength: 3 }), { nil: undefined }),
     allowedGroups: fc.option(fc.array(listValueArb, { maxLength: 3 }), { nil: undefined }),
   })

@@ -71,6 +71,7 @@ const commonFields = {
     nil: undefined,
   }),
   metadata: fc.option(metadataArb, { nil: undefined }),
+  dedup: fc.option(fc.constantFrom("auto" as const, "exact" as const, "off" as const), { nil: undefined }),
   allowedUsers: fc.option(fc.array(fc.string({ minLength: 1, maxLength: 8 }), { maxLength: 2 }), {
     nil: undefined,
   }),

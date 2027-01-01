@@ -24,6 +24,11 @@ export const itemStateSchema = z.object({
    * before ACL tracking) and never triggers a re-upload by itself.
    */
   aclDigest: z.string().optional(),
+  /**
+   * Digest of the title, tags, metadata, version and link the adapter supplied
+   * with the last completed upload. A missing field means "unknown", as above.
+   */
+  attributesDigest: z.string().optional(),
   size: z.number().int().nonnegative(),
   status: z.enum(["synced", "failed", "pending-job", "deleted-in-source"]),
   jobId: z.string().optional(),

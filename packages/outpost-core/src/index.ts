@@ -344,11 +344,15 @@ export {
   buildIngestHeaders,
   effectiveAcl,
   effectiveAclDigest,
+  effectiveAttributes,
+  itemAttributesDigest,
   aclDigest,
   rfc3339Utc,
   sourceLabel,
   toJobRequest,
   type EffectiveAcl,
+  type EffectiveAttributes,
+  type UploadOptions,
 } from "./sync/headers.js";
 export { Semaphore, isAborted } from "./sync/concurrency.js";
 export {

@@ -24,6 +24,10 @@ import type { SourceItem } from "../sources/types.js";
 /** `jobRequestSchema` caps title/filename at 500 and link at 2000 characters. */
 const MAX_TITLE_LENGTH = 500;
 const MAX_LINK_LENGTH = 2000;
+/** `jobRequestSchema`: at most 100 tags of 200 characters, version up to 200. */
+const MAX_TAGS = 100;
+const MAX_TAG_LENGTH = 200;
+const MAX_VERSION_LENGTH = 200;
 
 /**
  * Normalize a comma-list value the way Extract's `readListHeader` reads it
@@ -36,6 +40,79 @@ function normalizeList(values: readonly string[] | undefined): string[] {
 
 function truncate(value: string, max: number): string {
   return value.length > max ? value.slice(0, max) : value;
+}
+
+/** The document attributes of one item as they go to Extract. */
+export interface EffectiveAttributes {
+  title: string;
+  tags: string[];
+  metadata: Record<string, string>;
+  version?: string;
+}
+
+/** An adapter's tag; a comma would split it in the `X-Tags` list header. */
+function itemTag(tag: string): string {
+  return truncate(tag.replace(/[\s,]+/g, " ").trim(), MAX_TAG_LENGTH).trim();
+}
+
+/**
+ * The effective attributes of one item: the adapter's title, else the file
+ * name; the source's tags followed by the item's own; the source's metadata
+ * overlaid by the item's; the item's version when it has one.
+ */
+export function effectiveAttributes(item: SourceItem, src: SourceConfig): EffectiveAttributes {
+  const tags = normalizeList(src.tags);
+  if (item.tags !== undefined) {
+    for (const tag of normalizeList(item.tags.map(itemTag))) {
+      if (tags.length < MAX_TAGS && !tags.includes(tag)) tags.push(tag);
+    }
+  }
+  const title = item.title?.trim() ?? "";
+  const version = truncate(item.version?.trim() ?? "", MAX_VERSION_LENGTH).trim();
+  return {
+    title: truncate(title !== "" ? title : item.name, MAX_TITLE_LENGTH),
+    tags,
+    metadata: { ...src.metadata, ...item.metadata },
+    ...(version !== "" ? { version } : {}),
+  };
+}
+
+/**
+ * Digest of the attributes the ADAPTER supplied, or `undefined` when it
+ * supplied none. Stored in the Sync_State so that a page whose tags or title
+ * changed without its text is sent again. The link counts only next to one of
+ * the other attributes: on its own it yields no digest, so adapters that
+ * supply just a link behave as before. The source's configured tags and
+ * metadata are left out on purpose: editing them must not re-extract a whole
+ * source. Key and tag order do not matter.
+ */
+export function itemAttributesDigest(item: SourceItem): string | undefined {
+  const { title, tags, metadata, version, link } = item;
+  if (title === undefined && tags === undefined && metadata === undefined && version === undefined) {
+    return undefined;
+  }
+  const byKey = ([a]: [string, string], [b]: [string, string]): number => (a < b ? -1 : a > b ? 1 : 0);
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        title ?? null,
+        [...(tags ?? [])].sort(),
+        Object.entries(metadata ?? {}).sort(byKey),
+        version ?? null,
+        link ?? null,
+      ]),
+    )
+    .digest("hex");
+}
+
+/** How one upload differs from the source's defaults. */
+export interface UploadOptions {
+  /**
+   * Overrides the source's duplicate detection. `off` re-sends a document whose
+   * attributes changed: with unchanged content, detection would find the copy
+   * indexed earlier and skip the upload, attributes included.
+   */
+  dedup?: "off";
 }
 
 /** An access list as it goes to Extract — normalized, non-empty entries. */
@@ -105,27 +182,28 @@ export function rfc3339Utc(date: Date): string {
 /**
  * Headers for `POST /v1/ingest` (8.1, 8.3, 8.4). Always present:
  * `X-Reference`, `X-Collection` (effective per source, 1.8),
- * `X-Source-Modified` (RFC 3339 UTC), `X-Dedup: auto`, `X-Title`,
- * `X-Source`. Optional — only when configured / provided by the item:
- * `X-Tags`, `X-Metadata` (JSON), `X-Allowed-Users`, `X-Allowed-Groups`,
- * `X-Link`.
+ * `X-Source-Modified` (RFC 3339 UTC), `X-Dedup` (per source, default
+ * `auto`), `X-Title`, `X-Source`. Optional — only when configured / provided by
+ * the item: `X-Tags`, `X-Metadata` (JSON), `X-Version`, `X-Allowed-Users`,
+ * `X-Allowed-Groups`, `X-Link`.
  */
 export function buildIngestHeaders(
   item: SourceItem,
   src: SourceConfig,
   cfg: OutpostConfig,
+  options: UploadOptions = {},
 ): Record<string, string> {
+  const { title, tags, metadata, version } = effectiveAttributes(item, src);
   const headers: Record<string, string> = {
     "x-reference": encodeHeaderValue(deriveReference(src.id, item.quellId)),
     "x-collection": effectiveCollection(src, cfg),
     "x-source-modified": rfc3339Utc(item.modified),
-    "x-dedup": "auto",
-    "x-title": encodeHeaderValue(truncate(item.name, MAX_TITLE_LENGTH)),
+    "x-dedup": options.dedup ?? src.dedup ?? "auto",
+    "x-title": encodeHeaderValue(title),
     "x-source": encodeHeaderValue(sourceLabel(src)),
   };
-  const tags = normalizeList(src.tags);
+  if (version !== undefined) headers["x-version"] = encodeHeaderValue(version);
   if (tags.length > 0) headers["x-tags"] = encodeHeaderValue(tags.join(","));
-  const metadata = src.metadata ?? {};
   if (Object.keys(metadata).length > 0) {
     headers["x-metadata"] = encodeHeaderValue(JSON.stringify(metadata));
   }
@@ -154,9 +232,9 @@ export function toJobRequest(
   src: SourceConfig,
   cfg: OutpostConfig,
   sha256: string,
+  options: UploadOptions = {},
 ): JobRequest {
-  const tags = normalizeList(src.tags);
-  const metadata = src.metadata ?? {};
+  const { title, tags, metadata, version } = effectiveAttributes(item, src);
   const acl = effectiveAcl(item, src);
   const request: JobRequest = {
     reference: deriveReference(src.id, item.quellId),
@@ -164,12 +242,13 @@ export function toJobRequest(
     filename: truncate(item.name, MAX_TITLE_LENGTH),
     collection: effectiveCollection(src, cfg),
     sourceModifiedAt: rfc3339Utc(item.modified),
-    dedup: "auto",
-    title: truncate(item.name, MAX_TITLE_LENGTH),
+    dedup: options.dedup ?? src.dedup ?? "auto",
+    title,
     sourceLabel: sourceLabel(src),
   };
   if (tags.length > 0) request.tags = tags;
-  if (Object.keys(metadata).length > 0) request.metadata = { ...metadata };
+  if (Object.keys(metadata).length > 0) request.metadata = metadata;
+  if (version !== undefined) request.version = version;
   if (acl !== undefined) {
     if (acl.allowedUsers.length > 0) request.allowedUsers = [...acl.allowedUsers];
     if (acl.allowedGroups.length > 0) request.allowedGroups = [...acl.allowedGroups];
