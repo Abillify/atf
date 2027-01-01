@@ -25,8 +25,8 @@ export const itemStateSchema = z.object({
    */
   aclDigest: z.string().optional(),
   /**
-   * Digest of the title, tags, metadata and version the adapter supplied with
-   * the last completed upload. A missing field means "unknown", as above.
+   * Digest of the title, tags, metadata, version and link the adapter supplied
+   * with the last completed upload. A missing field means "unknown", as above.
    */
   attributesDigest: z.string().optional(),
   size: z.number().int().nonnegative(),

@@ -80,12 +80,14 @@ export function effectiveAttributes(item: SourceItem, src: SourceConfig): Effect
 /**
  * Digest of the attributes the ADAPTER supplied, or `undefined` when it
  * supplied none. Stored in the Sync_State so that a page whose tags or title
- * changed without its text is sent again. The source's configured tags and
+ * changed without its text is sent again. The link counts only next to one of
+ * the other attributes: on its own it yields no digest, so adapters that
+ * supply just a link behave as before. The source's configured tags and
  * metadata are left out on purpose: editing them must not re-extract a whole
  * source. Key and tag order do not matter.
  */
 export function itemAttributesDigest(item: SourceItem): string | undefined {
-  const { title, tags, metadata, version } = item;
+  const { title, tags, metadata, version, link } = item;
   if (title === undefined && tags === undefined && metadata === undefined && version === undefined) {
     return undefined;
   }
@@ -97,6 +99,7 @@ export function itemAttributesDigest(item: SourceItem): string | undefined {
         [...(tags ?? [])].sort(),
         Object.entries(metadata ?? {}).sort(byKey),
         version ?? null,
+        link ?? null,
       ]),
     )
     .digest("hex");

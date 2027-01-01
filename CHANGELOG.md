@@ -24,7 +24,8 @@ releases:
   replaces the fixed `auto`, which stays the default.
 - **Outpost: title, tags, metadata and version per document.** A source adapter can supply
   them with each item; they are combined with the source's configured tags and metadata, and
-  a change is sent to Extract even when the content is the same. The existing adapters
+  a change is sent to Extract even when the content is the same. For such documents a
+  changed link counts as well. The existing adapters
   supply none, so their uploads are unchanged and no sync state is invalidated.
 
 ## [0.48.0] - 2027-01-01

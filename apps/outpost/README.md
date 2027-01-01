@@ -75,7 +75,7 @@ sources:
 - `exact` skips the same file and the same text only;
 - `off` indexes every document. Use it when separate documents may legitimately hold the same text and each must be findable on its own; `auto` indexes such a text once and records the other places as additional sources.
 
-`tags` and `metadata` of a source apply to all its documents. An adapter may add a title, tags, metadata and a version per document: its tags are added to the source's, its metadata wins key by key, and its title replaces the file name as the title (the file name still tells Extract the format). When these change while the content does not, the Outpost sends the document again, with detection off for that one upload, because Extract would otherwise skip it as already indexed. Editing the `tags` or `metadata` of a source in the configuration does not re-send its documents; the new values arrive with each document's next change.
+`tags` and `metadata` of a source apply to all its documents. An adapter may add a title, tags, metadata and a version per document: its tags are added to the source's, its metadata wins key by key, and its title replaces the file name as the title (the file name still tells Extract the format). When these, or the link of a document that has any of them, change while the content does not, the Outpost sends the document again, with detection off for that one upload, because Extract would otherwise skip it as already indexed. Editing the `tags` or `metadata` of a source in the configuration does not re-send its documents; the new values arrive with each document's next change.
 
 ## SharePoint and OneDrive
 

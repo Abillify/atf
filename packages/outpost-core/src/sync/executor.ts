@@ -489,7 +489,7 @@ export async function processItem(
   // Effective ACL of this item (item > source); its digest makes an ACL
   // change re-upload otherwise unchanged content (undefined = no ACL).
   const aclDigest = effectiveAclDigest(item, ctx.src);
-  // The same for the title, tags, metadata and version the adapter supplied.
+  // The same for the title, tags, metadata, version and link the adapter supplied.
   const attributesDigest = itemAttributesDigest(item);
   const sent: SentAttributes = {
     digests: {

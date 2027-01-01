@@ -25,8 +25,8 @@ export type PreAction =
   | { kind: "hash" };
 
 /**
- * Did the adapter-supplied title, tags, metadata or version change since the
- * last completed upload? An unknown stored digest is no change.
+ * Did the adapter-supplied title, tags, metadata, version or link change since
+ * the last completed upload? An unknown stored digest is no change.
  */
 export function attributesChanged(
   prev: ItemState | undefined,

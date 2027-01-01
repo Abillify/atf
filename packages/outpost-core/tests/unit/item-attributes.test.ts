@@ -101,11 +101,21 @@ describe("attributes digest", () => {
     expect(itemAttributesDigest(item())).toBeUndefined();
   });
 
+  it("is undefined for a link alone, so existing adapters are not re-sent", () => {
+    expect(itemAttributesDigest(item({ link: "https://files.example.com/a" }))).toBeUndefined();
+  });
+
   it("ignores tag and key order, and reacts to every field", () => {
-    const base = { title: "T", tags: ["a", "b"], metadata: { x: "1", y: "2" }, version: "1" };
+    const base = { title: "T", tags: ["a", "b"], metadata: { x: "1", y: "2" }, version: "1", link: "https://wiki.example.com/a" };
     const digest = itemAttributesDigest(item(base));
     expect(itemAttributesDigest(item({ ...base, tags: ["b", "a"], metadata: { y: "2", x: "1" } }))).toBe(digest);
-    for (const change of [{ title: "U" }, { tags: ["a"] }, { metadata: { x: "1" } }, { version: "2" }]) {
+    for (const change of [
+      { title: "U" },
+      { tags: ["a"] },
+      { metadata: { x: "1" } },
+      { version: "2" },
+      { link: "https://docs.example.com/a" },
+    ]) {
       expect(itemAttributesDigest(item({ ...base, ...change }))).not.toBe(digest);
     }
   });
