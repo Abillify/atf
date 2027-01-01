@@ -252,6 +252,6 @@ describe("compileQuery — quoting and literal question marks", () => {
 describe("taigaApi deprecation notice", () => {
   it("follows the documented deprecation format", async () => {
     const { TAIGA_API_DEPRECATION } = await import("../../src/tools/registry.ts");
-    expect(TAIGA_API_DEPRECATION).toMatch(/^Tool type taigaApi is deprecated and will be removed in 0\.49; use /);
+    expect(TAIGA_API_DEPRECATION).toMatch(/^Tool type taigaApi is deprecated and will be removed in 0\.50; use /);
   });
 });

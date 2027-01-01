@@ -19,7 +19,7 @@ import { logger } from "../logger.ts";
  * (DEPRECATIONS.md). The message follows the documented deprecation format.
  */
 export const TAIGA_API_DEPRECATION =
-  "Tool type taigaApi is deprecated and will be removed in 0.49; use an http tool with " +
+  "Tool type taigaApi is deprecated and will be removed in 0.50; use an http tool with " +
   "transaction-token exchange, or the out-of-tree taigaApi example announced in docs/DEPRECATIONS.md";
 import type { ToolDefinition, ToolExecutor, ToolResult, ToolRuntime } from "./types.ts";
 
