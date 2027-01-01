@@ -32,6 +32,11 @@ releases:
   a change is sent to Extract even when the content is the same. For such documents a
   changed link counts as well. The existing adapters
   supply none, so their uploads are unchanged and no sync state is invalidated.
+- **Outpost: Outline wiki as a source (preview).** The `outline` source syncs the published
+  pages of an Outline wiki as Markdown, with title, breadcrumb, revision and a link back to the
+  page. Groups of private collections become the access list; a private collection without a
+  mapped group is never uploaded, and earlier copies are removed. Files linked from pages are
+  synced as documents, and `embedImages` sends the pages' images along.
 
 ### Fixed
 
