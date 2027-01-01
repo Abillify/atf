@@ -18,6 +18,16 @@ releases:
 
 ## [Unreleased]
 
+### Fixed
+
+- **Search: nested and equally named sections.** A section unit was identified by its title
+  alone. Chunks in a subsection therefore pointed at a parent that did not exist,
+  `get_outline` reported every section at depth 1, `get_section` with a subsection's id
+  returned its summary without its text, and sections with the same title overwrote each
+  other. Section units now carry the full heading path; equally named sections under the
+  same parent share one unit with all their summaries. It takes effect when a document is
+  next ingested.
+
 ## [0.48.0] - 2027-01-01
 
 ### Compatible with
