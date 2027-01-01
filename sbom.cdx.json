@@ -50,7 +50,7 @@
       },
       {
         "name": "atf:cargo-lock:sha256",
-        "value": "b5b9cb023aaecbe27f75a60c13609d7dfe112f7c54e2e593fab677e928e81857"
+        "value": "9fcfcac39eeceae60385b0cdf9853e1b9b520384961ea16f567b2cff717bb8a1"
       }
     ]
   },
@@ -20278,15 +20278,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/zbus@5.19.2",
+      "bom-ref": "pkg:cargo/zbus@5.19.3",
       "name": "zbus",
-      "version": "5.19.2",
+      "version": "5.19.3",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:cargo/zbus@5.19.2",
+      "purl": "pkg:cargo/zbus@5.19.3",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -20314,15 +20314,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/zbus_macros@5.19.2",
+      "bom-ref": "pkg:cargo/zbus_macros@5.19.3",
       "name": "zbus_macros",
-      "version": "5.19.2",
+      "version": "5.19.3",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:cargo/zbus_macros@5.19.2",
+      "purl": "pkg:cargo/zbus_macros@5.19.3",
       "properties": [
         {
           "name": "atf:compliance:classification",
