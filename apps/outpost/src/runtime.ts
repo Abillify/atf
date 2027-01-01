@@ -114,6 +114,8 @@ export interface Runtime {
   authManager: AuthManager;
   client: ExtractHttpClient;
   needsAuth: NeedsAuthTracker;
+  /** fetch as the sources use it. */
+  sourceFetch: SourceFetch;
   stateDir: string;
   /** Configuration file, when one was loaded (Control API PUT, 13.9). */
   configFile?: string;
@@ -486,6 +488,7 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
     authManager,
     client,
     needsAuth,
+    sourceFetch,
     stateDir,
     ...(configFile !== undefined ? { configFile } : {}),
     runSource,

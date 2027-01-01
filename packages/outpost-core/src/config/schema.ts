@@ -154,6 +154,8 @@ export const sourceConfigSchema = z.discriminatedUnion("type", [
       attachments: z.boolean().default(true),
       /** Send the pages' images inside the file; Extract stores and describes them. */
       embedImages: z.boolean().default(false),
+      /** Let the wiki announce changes; needs `webhooks.publicUrl` and an administrator's token. */
+      webhook: z.boolean().default(false),
       ...sourceCommon,
     })
     .refine((s) => isHttpsOrLocal(s.url), {
@@ -198,6 +200,20 @@ export const outpostConfigSchema = z.object({
       port: z.int().min(0).max(65535).default(8787),
     })
     .default({ bind: "127.0.0.1", port: 8787 }),
+  /** Receiver for change notices of sources with `webhook: true` (daemon only). */
+  webhooks: z
+    .object({
+      /** Address under which the wiki reaches the receiver, e.g. behind a reverse proxy. */
+      publicUrl: z
+        .string()
+        .refine(isHttpsOrLocal, {
+          message: "webhooks.publicUrl must be an https address (http only for localhost)",
+        })
+        .optional(),
+      bind: z.string().min(1).default("127.0.0.1"),
+      port: z.int().min(0).max(65535).default(8788),
+    })
+    .default({ bind: "127.0.0.1", port: 8788 }),
   /** Public OAuth clients per provider — not secrets, may live in the file. */
   cloudOAuth: z
     .object({

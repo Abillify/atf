@@ -134,6 +134,9 @@ export const ENV_MAP: ReadonlyArray<EnvMapEntry> = [
   },
   { name: "OUTPOST_HEALTH_BIND", path: ["health", "bind"], kind: "string", parse: (v) => v },
   { name: "OUTPOST_HEALTH_PORT", path: ["health", "port"], kind: "int", parse: parseIntEnv },
+  { name: "OUTPOST_WEBHOOK_PUBLIC_URL", path: ["webhooks", "publicUrl"], kind: "url", parse: (v) => v },
+  { name: "OUTPOST_WEBHOOK_BIND", path: ["webhooks", "bind"], kind: "string", parse: (v) => v },
+  { name: "OUTPOST_WEBHOOK_PORT", path: ["webhooks", "port"], kind: "int", parse: parseIntEnv },
   {
     name: "OUTPOST_GDRIVE_CLIENT_ID",
     path: ["cloudOAuth", "gdrive", "clientId"],

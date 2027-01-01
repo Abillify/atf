@@ -127,6 +127,12 @@ export function validateConfig(
     errors.push({ path: "extractUrl", message: `extractUrl "${cfg.extractUrl}" ${url.reason}` });
   }
 
+  for (const [index, src] of cfg.sources.entries()) {
+    if (src.type === "outline" && src.webhook && cfg.webhooks.publicUrl === undefined) {
+      errors.push({ path: `sources[${index}].webhook`, message: "webhook: true requires webhooks.publicUrl" });
+    }
+  }
+
   // Two source ids that collapse to the same `OUTPOST_SOURCE_<ID>_*` name
   // would read each other's secrets.
   const envIds = new Map<string, string>();

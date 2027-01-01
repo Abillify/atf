@@ -49,6 +49,7 @@ import {
   type HealthState,
 } from "./health.js";
 import { processIo, runSourceLogin } from "./source-login.js";
+import { startWebhookReceiver } from "./webhook.js";
 
 const USAGE = `atf-outpost — ATF Extract Outpost
 
@@ -208,6 +209,13 @@ async function cmdDaemon(
     }
   }
 
+  // Change notices of Outline wikis (`webhook: true`).
+  const webhooks = await startWebhookReceiver({
+    rt,
+    trigger: (sourceId) => scheduler.trigger(sourceId),
+    fetchImpl: rt.sourceFetch,
+  });
+
   // 6.17: credential changes (token file) start the source immediately;
   // a new Extract refresh token lifts the reauth pause.
   const keyToSource = new Map<string, string>();
@@ -232,6 +240,7 @@ async function cmdDaemon(
   clearInterval(probeTimer);
   for (const w of watchers) w.close();
   unwatch();
+  await webhooks?.close();
   await health.close();
   await rt.close();
   void err;

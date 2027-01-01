@@ -149,6 +149,11 @@ export const configInputArb = fc.record({
     bind: fc.constantFrom("127.0.0.1", "localhost", "0.0.0.0"),
     port: fc.integer({ min: 1, max: 65535 }),
   }),
+  webhooks: fc.record({
+    publicUrl: fc.option(httpsUrlArb, { nil: undefined }),
+    bind: fc.constantFrom("127.0.0.1", "0.0.0.0"),
+    port: fc.integer({ min: 1, max: 65535 }),
+  }),
   cloudOAuth: fc.record({
     gdrive: fc.option(fc.record({ clientId: fc.string({ minLength: 1, maxLength: 10 }) }), {
       nil: undefined,

@@ -67,7 +67,7 @@ The last column says what each feature is planned to be in 1.0.0, see [Plan for 
 | Bench cases from executions, also from answers users rejected | `bun run scripts/cli.ts bench capture` | 0.21 | preview |
 | Automatic failure attribution | `GET /monitoring/failure-attribution`, `bun run scripts/cli.ts bench capture --from-attribution`, `bun run scripts/cli.ts attribution ticket` (ADR 0079) | 0.40 | preview |
 | SharePoint source of the Outpost | source type `sharepoint` | 0.21 | preview |
-| Outline source of the Outpost | source type `outline` | 0.49 | preview |
+| Outline source of the Outpost | source type `outline`; `webhook` and `webhooks` since 0.50 | 0.49 | preview |
 | Output format of `atf-doctor` | the table and the `--json` document | 0.21 | stable |
 | Trust-proxy mode | `PROXY_MODELS`, `POST /v1/messages`, the `trust-proxy` preset | 0.26 | preview |
 | Governed proxy endpoints | `PROXY_ENDPOINTS`, `PROXY_ENDPOINT_MODELS`, `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/rerank` | 0.33 | preview |

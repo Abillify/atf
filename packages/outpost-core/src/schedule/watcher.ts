@@ -14,6 +14,7 @@
  * without real file-system events.
  */
 
+import { createDebouncedTrigger } from "./debounce.js";
 import { fsWatchBackend } from "./watch-backends.js";
 
 /** Return value of an active watcher. */
@@ -54,47 +55,23 @@ export interface WatcherOptions {
  * even with ongoing events.
  */
 export async function startWatcher(options: WatcherOptions): Promise<WatchHandle> {
-  const debounceMs = options.debounceMs ?? 5_000;
-  const maxDelayMs = options.maxDelayMs ?? 30_000;
-  const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
-  const clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle));
   const backend = options.backend ?? fsWatchBackend;
-
-  let debounce: ReturnType<typeof setTimeout> | undefined;
-  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const debounced = createDebouncedTrigger({
+    trigger: options.trigger,
+    debounceMs: options.debounceMs ?? 5_000,
+    maxDelayMs: options.maxDelayMs ?? 30_000,
+    ...(options.setTimer !== undefined ? { setTimer: options.setTimer } : {}),
+    ...(options.clearTimer !== undefined ? { clearTimer: options.clearTimer } : {}),
+  });
   let closed = false;
 
-  const fire = (): void => {
-    if (closed) return;
-    if (debounce !== undefined) {
-      clearTimer(debounce);
-      debounce = undefined;
-    }
-    if (deadline !== undefined) {
-      clearTimer(deadline);
-      deadline = undefined;
-    }
-    options.trigger();
-  };
-
-  const onChange = (): void => {
-    if (closed) return;
-    if (debounce !== undefined) clearTimer(debounce);
-    debounce = setTimer(fire, debounceMs);
-    if (deadline === undefined) {
-      // After maxDelayMs at the latest, even if events keep coming.
-      deadline = setTimer(fire, maxDelayMs);
-    }
-  };
-
-  const inner = await backend(options.dir, onChange);
+  const inner = await backend(options.dir, () => debounced.notify());
 
   return {
     async close(): Promise<void> {
       if (closed) return;
       closed = true;
-      if (debounce !== undefined) clearTimer(debounce);
-      if (deadline !== undefined) clearTimer(deadline);
+      debounced.close();
       await inner.close();
     },
   };

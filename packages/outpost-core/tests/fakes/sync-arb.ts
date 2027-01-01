@@ -92,6 +92,7 @@ export const outpostConfigArb: fc.Arbitrary<OutpostConfig> = fc
     resumableThresholdBytes: 33_554_432,
     maxConcurrentUploads: 4,
     health: { bind: "127.0.0.1", port: 8787 },
+    webhooks: { bind: "127.0.0.1", port: 8788 },
     cloudOAuth: {},
     sources: [],
     collection: c.collection,
