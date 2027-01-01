@@ -69,7 +69,7 @@ fix for it is needed. Moving to the latest minor is always the quickest way to a
 | Version | Supported |
 | --- | --- |
 | `main` | Yes (development branch, not a support channel) |
-| Latest minor (currently `0.47.4`) | Yes, all fixes |
+| Latest minor (currently `0.48.0`) | Yes, all fixes |
 | Any minor released in the last 90 days | Security fixes, as patch releases from `release/X.Y` |
 | Minors released more than 90 days ago | No — upgrade to a supported minor |
 
