@@ -20,15 +20,37 @@ releases:
 
 ### Added
 
-- **Extract: images embedded in Markdown.** Images a Markdown file carries as `data:`
-  addresses become figures: stored as assets, described by the vision model and searchable by
-  what they show and the text in them. Only these files make a vision call, one per image; an
-  edited document takes over the descriptions of its unchanged images.
 - **Extract: Markdown as a source format.** `.md`, `.markdown` and `text/markdown` are read
   natively on the job path, without rendering and without a vision call: headings, lists,
   tables and code become typed blocks, the file's own heading levels build the outline and
   the section paths, and sections get summaries even without `SUMMARY_URL`. Markdown
   attachments of an e-mail, until now only listed by name, are ingested as documents.
+- **Outpost: duplicate detection per source.** `dedup: auto | exact | off` on a source
+  replaces the fixed `auto`, which stays the default.
+- **Outpost: title, tags, metadata and version per document.** A source adapter can supply
+  them with each item; they are combined with the source's configured tags and metadata, and
+  a change is sent to Extract even when the content is the same. For such documents a
+  changed link counts as well. The existing adapters
+  supply none, so their uploads are unchanged and no sync state is invalidated.
+- **Outpost: Outline wiki as a source (preview).** The `outline` source syncs the published
+  pages of an Outline wiki as Markdown, with title, breadcrumb, revision and a link back to the
+  page. Groups of private collections become the access list; a private collection without a
+  mapped group is never uploaded, and earlier copies are removed. Files linked from pages are
+  synced as documents, and `embedImages` sends the pages' images along.
+- **Extract: images embedded in Markdown.** Images a Markdown file carries as `data:`
+  addresses become figures: stored as assets, described by the vision model and searchable by
+  what they show and the text in them. Only these files make a vision call, one per image; an
+  edited document takes over the descriptions of its unchanged images.
+
+### Fixed
+
+- **Search: nested and equally named sections.** A section unit was identified by its title
+  alone. Chunks in a subsection therefore pointed at a parent that did not exist,
+  `get_outline` reported every section at depth 1, `get_section` with a subsection's id
+  returned its summary without its text, and sections with the same title overwrote each
+  other. Section units now carry the full heading path; equally named sections under the
+  same parent share one unit with all their summaries. It takes effect when a document is
+  next ingested.
 
 ## [0.48.0] - 2027-01-01
 

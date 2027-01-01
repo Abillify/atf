@@ -15,8 +15,20 @@ import type { Readable } from "node:stream";
 export interface SourceItem {
   /** Relative POSIX path (local) | S3 key | Drive file ID | Dropbox file ID. */
   quellId: string;
-  /** Display title. */
+  /** File name; its extension types the source. Also the title without {@link title}. */
   name: string;
+  /** Document title, when it is not the file name (e.g. a wiki page). */
+  title?: string;
+  /** Tags of this document, added to the source's configured tags. */
+  tags?: string[];
+  /** Metadata of this document; wins over the source's metadata key by key. */
+  metadata?: Record<string, string>;
+  /**
+   * The source's own version of this document (e.g. a revision number). Extract
+   * then skips version detection, and only a newer version becomes the latest,
+   * so successive values must compare as increasing.
+   */
+  version?: string;
   size: number;
   modified: Date;
   /**

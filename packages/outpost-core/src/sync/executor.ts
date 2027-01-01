@@ -48,9 +48,11 @@ import {
   buildIngestHeaders,
   effectiveAcl,
   effectiveAclDigest,
+  itemAttributesDigest,
+  type UploadOptions,
   toJobRequest,
 } from "./headers.js";
-import { planAfterHash, planItem, type UploadLimits } from "./planner.js";
+import { attributesChanged, planAfterHash, planItem, type UploadLimits } from "./planner.js";
 import { deriveReference } from "./reference.js";
 import { reduce, type NowIso, type Outcome } from "./reducer.js";
 import { isAborted } from "./concurrency.js";
@@ -256,6 +258,18 @@ async function requireAclApplied(
   throw new AclNotAppliedError(message);
 }
 
+/** What an upload sends besides the content, and how the state records it. */
+interface SentAttributes {
+  digests: { aclDigest?: string; attributesDigest?: string };
+  options: UploadOptions;
+}
+
+/** The part of the digests an accepted, still unfinished job may record. */
+function aclDigestOf(sent: SentAttributes): { aclDigest?: string } {
+  const { aclDigest } = sent.digests;
+  return aclDigest !== undefined ? { aclDigest } : {};
+}
+
 /** Direct path: `POST /v1/ingest`; a 202 becomes accepted + poll (8.7). */
 async function transferDirect(
   item: SourceItem,
@@ -263,9 +277,9 @@ async function transferDirect(
   sha256: string,
   materialized: Materialized,
   ctx: ItemContext,
-  digest: string | undefined,
+  sent: SentAttributes,
 ): Promise<Outcome> {
-  const headers = buildIngestHeaders(item, ctx.src, ctx.cfg);
+  const headers = buildIngestHeaders(item, ctx.src, ctx.cfg, sent.options);
   const source = await readFileBytes(materialized.tempPath);
   const result = await ingest(
     ctx.client,
@@ -288,7 +302,7 @@ async function transferDirect(
       status: result.status,
       sha256,
       marker: item.marker,
-      ...(digest !== undefined ? { aclDigest: digest } : {}),
+      ...sent.digests,
     };
   }
   // 202: persist the pending job BEFORE polling so a crash keeps the jobId (8.7).
@@ -300,7 +314,7 @@ async function transferDirect(
       jobId: result.jobId,
       sha256,
       marker: item.marker,
-      ...(digest !== undefined ? { aclDigest: digest } : {}),
+      ...aclDigestOf(sent),
     },
     ctx,
   );
@@ -313,7 +327,7 @@ async function transferDirect(
     jobStatus: terminalJobStatus(job.status),
     sha256,
     marker: item.marker,
-    ...(digest !== undefined ? { aclDigest: digest } : {}),
+    ...sent.digests,
   };
 }
 
@@ -324,7 +338,7 @@ async function transferResumable(
   sha256: string,
   materialized: Materialized,
   ctx: ItemContext,
-  digest: string | undefined,
+  sent: SentAttributes,
 ): Promise<Outcome> {
   // Read the state FRESH per attempt: a previous attempt in this very run may
   // have persisted a session (onSession) that the retry must resume (8.6).
@@ -351,7 +365,7 @@ async function transferResumable(
   let aclApplied: string | undefined;
   const job = await createJob(
     ctx.client,
-    toJobRequest(item, ctx.src, ctx.cfg, sha256),
+    toJobRequest(item, ctx.src, ctx.cfg, sha256, sent.options),
     ctx.signal,
     (headers) => {
       aclApplied = headers.get("x-acl-applied") ?? undefined;
@@ -368,7 +382,7 @@ async function transferResumable(
       jobStatus: terminalJobStatus(job.status),
       sha256,
       marker: item.marker,
-      ...(digest !== undefined ? { aclDigest: digest } : {}),
+      ...sent.digests,
     };
   }
   await applyOutcome(
@@ -379,7 +393,7 @@ async function transferResumable(
       jobId: job.jobId,
       sha256,
       marker: item.marker,
-      ...(digest !== undefined ? { aclDigest: digest } : {}),
+      ...aclDigestOf(sent),
     },
     ctx,
   );
@@ -392,7 +406,7 @@ async function transferResumable(
     jobStatus: terminalJobStatus(final.status),
     sha256,
     marker: item.marker,
-    ...(digest !== undefined ? { aclDigest: digest } : {}),
+    ...sent.digests,
   };
 }
 
@@ -408,21 +422,21 @@ async function transferWithRetry(
   mode: "direct" | "resumable",
   materialized: Materialized,
   ctx: ItemContext,
-  digest: string | undefined,
+  sent: SentAttributes,
 ): Promise<Outcome> {
   let attempt = 0;
   for (;;) {
     try {
       return await ctx.withPermit(async () =>
         mode === "direct"
-          ? await transferDirect(item, reference, sha256, materialized, ctx, digest)
+          ? await transferDirect(item, reference, sha256, materialized, ctx, sent)
           : await transferResumable(
               item,
               reference,
               sha256,
               materialized,
               ctx,
-              digest,
+              sent,
             ),
       );
     } catch (error) {
@@ -474,9 +488,20 @@ export async function processItem(
   const prev = ctx.store.state.items[item.quellId];
   // Effective ACL of this item (item > source); its digest makes an ACL
   // change re-upload otherwise unchanged content (undefined = no ACL).
-  const digest = effectiveAclDigest(item, ctx.src);
+  const aclDigest = effectiveAclDigest(item, ctx.src);
+  // The same for the title, tags, metadata, version and link the adapter supplied.
+  const attributesDigest = itemAttributesDigest(item);
+  const sent: SentAttributes = {
+    digests: {
+      ...(aclDigest !== undefined ? { aclDigest } : {}),
+      ...(attributesDigest !== undefined ? { attributesDigest } : {}),
+    },
+    // Unchanged content would be skipped as a duplicate of its own earlier
+    // upload, and the new attributes with it.
+    options: attributesChanged(prev, attributesDigest) ? { dedup: "off" } : {},
+  };
 
-  const pre = planItem(item, prev, digest);
+  const pre = planItem(item, prev, aclDigest, attributesDigest);
   if (pre.kind === "skip") return { kind: "skip" };
 
   let materialized: Materialized;
@@ -502,17 +527,20 @@ export async function processItem(
       return { kind: "processed", outcome, isNewVersion: prev !== undefined };
     }
     const plan = planAfterHash(
-      item,
+      // The bytes at hand, not the listing, decide the upload path: a source
+      // may not know a size beforehand, or the file grew since.
+      { ...item, size: materialized.size },
       prev,
       materialized.sha256,
       ctx.limits,
-      digest,
+      aclDigest,
+      attributesDigest,
     );
     if (plan.kind === "update-marker") {
       const outcome: Outcome = {
         kind: "marker-only",
         marker: item.marker,
-        ...(digest !== undefined ? { aclDigest: digest } : {}),
+        ...sent.digests,
       };
       await applyOutcome(item, reference, outcome, ctx);
       return { kind: "processed", outcome, isNewVersion: false };
@@ -533,7 +561,7 @@ export async function processItem(
       plan.mode,
       materialized,
       ctx,
-      digest,
+      sent,
     );
     await applyOutcome(item, reference, outcome, ctx);
     return { kind: "processed", outcome, isNewVersion: plan.isNewVersion };

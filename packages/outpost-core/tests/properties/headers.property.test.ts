@@ -7,12 +7,13 @@
  * **Validates: Requirements 8.1, 8.3, 8.4, 8.5**
  *
  * `buildIngestHeaders` always contains `X-Reference`, `X-Collection`,
- * `X-Source-Modified` (valid RFC 3339 with a time zone), `X-Dedup: auto`,
+ * `X-Source-Modified` (valid RFC 3339 with a time zone), `X-Dedup`,
  * `X-Title` and `X-Source`. The optional headers `X-Tags`, `X-Metadata`,
  * `X-Allowed-Users`, `X-Allowed-Groups` and `X-Link` are present exactly
  * when the matching value is configured or provided by the item.
  * Decoding the header values with the Extract read logic yields the
- * original values, and `toJobRequest` produces the same values as a valid
+ * original values (title, tags, metadata and version: the effective ones of
+ * item and source), and `toJobRequest` produces the same values as a valid
  * `jobRequestSchema` body.
  */
 
@@ -22,6 +23,7 @@ import { jobRequestSchema } from "@atf/extract-contract/v2";
 import {
   buildIngestHeaders,
   deriveReference,
+  effectiveAttributes,
   effectiveCollection,
   toJobRequest,
 } from "../../src/index.js";
@@ -60,7 +62,7 @@ describe("Property 20: header and job-body construction", () => {
         expect(headers["x-collection"]).toBe(effectiveCollection(src, cfg));
         expect(headers["x-source-modified"]).toMatch(RFC3339_TZ);
         expect(new Date(String(headers["x-source-modified"])).getTime()).toBe(item.modified.getTime());
-        expect(headers["x-dedup"]).toBe("auto");
+        expect(headers["x-dedup"]).toBe(src.dedup ?? "auto");
         expect(headers["x-title"]).toBeDefined();
         expect(headers["x-source"]).toBeDefined();
         expect(decodeIfBase64(headers["x-source"])).toBe(`${src.type}:${src.id}`);
@@ -79,17 +81,19 @@ describe("Property 20: header and job-body construction", () => {
           expect(ok, `${name}: ${JSON.stringify(value)}`).toBe(true);
         }
         // Round trip against the Extract read logic.
-        expect(decodeIfBase64(headers["x-title"])).toBe(item.name.slice(0, 500));
+        const attributes = effectiveAttributes(item, src);
+        expect(decodeIfBase64(headers["x-title"])).toBe(attributes.title);
+        expect(decodeIfBase64(headers["x-version"])).toBe(attributes.version);
         if (item.link !== undefined) {
           expect(decodeIfBase64(headers["x-link"])).toBe(item.link.slice(0, 2000));
         }
         // Compare like readListHeader: trimmed, empty entries removed.
         const norm = (values: readonly string[] | undefined) =>
           (values ?? []).map((v) => v.trim()).filter((v) => v !== "");
-        expect(readList(headers["x-tags"])).toEqual(norm(src.tags));
+        expect(readList(headers["x-tags"])).toEqual(attributes.tags);
         expect(readList(headers["x-allowed-users"])).toEqual(norm(src.allowedUsers));
         expect(readList(headers["x-allowed-groups"])).toEqual(norm(src.allowedGroups));
-        const metadata = src.metadata ?? {};
+        const { metadata } = effectiveAttributes(item, src);
         if (Object.keys(metadata).length > 0) {
           expect(JSON.parse(decodeIfBase64(headers["x-metadata"]) as string)).toEqual(metadata);
         }
@@ -104,8 +108,8 @@ describe("Property 20: header and job-body construction", () => {
         const headers = buildIngestHeaders(item, src, cfg);
         const norm = (values: readonly string[] | undefined) =>
           (values ?? []).map((v) => v.trim()).filter((v) => v !== "");
-        const tags = norm(src.tags);
-        const metadata = src.metadata ?? {};
+        const { tags, version } = effectiveAttributes(item, src);
+        const { metadata } = effectiveAttributes(item, src);
         const users = norm(src.allowedUsers);
         const groups = norm(src.allowedGroups);
         const link = item.link !== undefined && item.link !== "";
@@ -114,6 +118,7 @@ describe("Property 20: header and job-body construction", () => {
         expect(headers["x-allowed-users"] !== undefined).toBe(users.length > 0);
         expect(headers["x-allowed-groups"] !== undefined).toBe(groups.length > 0);
         expect(headers["x-link"] !== undefined).toBe(link);
+        expect(headers["x-version"] !== undefined).toBe(version !== undefined);
       }),
       { numRuns: 100 },
     );
@@ -136,13 +141,15 @@ describe("Property 20: header and job-body construction", () => {
           expect(body.sourceSha256).toBe(sha256);
           expect(body.collection).toBe(headers["x-collection"]);
           expect(body.sourceModifiedAt).toBe(headers["x-source-modified"]);
-          expect(body.dedup).toBe("auto");
+          expect(body.dedup).toBe(headers["x-dedup"]);
+          expect(body.version).toBe(decodeIfBase64(headers["x-version"]));
+          expect(body.filename).toBe(item.name.slice(0, 500));
           expect(body.title).toBe(decodeIfBase64(headers["x-title"]));
           expect(body.sourceLabel).toBe(decodeIfBase64(headers["x-source"]));
           const norm = (values: readonly string[] | undefined) =>
             (values ?? []).map((v) => v.trim()).filter((v) => v !== "");
-          expect(body.tags ?? []).toEqual(norm(src.tags));
-          expect(body.metadata ?? {}).toEqual(src.metadata ?? {});
+          expect(body.tags ?? []).toEqual(readList(headers["x-tags"]));
+          expect(body.metadata ?? {}).toEqual(effectiveAttributes(item, src).metadata);
           expect(body.allowedUsers ?? []).toEqual(norm(src.allowedUsers));
           expect(body.allowedGroups ?? []).toEqual(norm(src.allowedGroups));
           expect(body.link).toEqual(

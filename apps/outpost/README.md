@@ -59,6 +59,24 @@ Extract applies the access list as requested only when the Outpost token carries
 
 When the effective ACL of a document changes — the source list is edited or a per-document list differs — the Outpost re-uploads the document so Extract applies the new access list. Content that did not change is otherwise skipped. Sync states written before this feature carry no ACL digest and are treated as "unknown": they do not trigger a mass re-upload, and the digest is recorded with the next real update.
 
+## Duplicate detection and document attributes
+
+`dedup` on a source sets the duplicate detection Extract applies to its documents:
+
+```yaml
+sources:
+  - type: local
+    id: client-notes
+    path: /sources/client-notes
+    dedup: "off"
+```
+
+- `auto` (default) skips the same file, the same text, and a near-identical text of the same document;
+- `exact` skips the same file and the same text only;
+- `off` indexes every document. Use it when separate documents may legitimately hold the same text and each must be findable on its own; `auto` indexes such a text once and records the other places as additional sources.
+
+`tags` and `metadata` of a source apply to all its documents. An adapter may add a title, tags, metadata and a version per document: its tags are added to the source's, its metadata wins key by key, and its title replaces the file name as the title (the file name still tells Extract the format). When these, or the link of a document that has any of them, change while the content does not, the Outpost sends the document again, with detection off for that one upload, because Extract would otherwise skip it as already indexed. Editing the `tags` or `metadata` of a source in the configuration does not re-send its documents; the new values arrive with each document's next change.
+
 ## SharePoint and OneDrive
 
 The `sharepoint` source mirrors a SharePoint Online document library or a OneDrive for Business account through Microsoft Graph. Authentication is OAuth2 client credentials against `https://login.microsoftonline.com/<tenantId>/oauth2/v2.0/token` with the scope `https://graph.microsoft.com/.default`; the app secret (or certificate) is read from a file only and never appears in the configuration itself.
@@ -84,6 +102,37 @@ The library is addressed either by `driveId` or by `siteUrl` plus `library` (the
 Required Graph **application** permissions: `Sites.Selected` (recommended — grant the app read access to exactly the sites it mirrors, which an administrator does per site) or, as a broader alternative, `Files.Read.All`. When `aclFromPermissions: true` reads item permissions, the app additionally needs `Sites.Read.All` (or `Sites.Selected` with the read right granted on the site).
 
 With `aclFromPermissions: true`, each item's permissions become its access list: users are taken from `grantedToV2.user.email` (falling back to `userPrincipalName`, lowercased) and groups from `grantedToV2.group.id`, mapped through `aclGroupMap` — group ids without a mapping entry are kept unchanged. Sharing links (`link` facets) are never adopted. An item without a single mappable user or group (shared only via links, or only to identities that cannot be mapped) is **not** ingested: the Outpost logs `sharepoint.item_skipped_no_acl` with the item id and a reason (`link_only` or `no_mappable_permissions`) and a copy synced earlier with a broader access list is removed, even with `mirrorDelete` off, because access was revoked. An empty access list would make the document visible to everyone in the tenant. Permission changes in SharePoint take effect with the next sync of the item.
+
+## Outline
+
+The `outline` source syncs the published pages of an [Outline](https://www.getoutline.com) wiki.
+
+```yaml
+sources:
+  - type: outline
+    id: wiki
+    url: https://wiki.example.com
+    tokenFile: /run/secrets/outline-token
+    dedup: "off"
+    acl:
+      groups: [staff]
+    aclGroupMap:
+      Engineering: team-engineering
+    exclude:
+      - "Archive/**"
+```
+
+The token is an Outline API key. It sees what its user sees, so use an account that can read every collection to be synced. The Outpost only reads.
+
+**Pages.** Each page is uploaded as Markdown with its title, its revision as the version, the collection as a tag, and the metadata `collection_name` and `path`. Links inside the wiki become absolute, and the document links back to the page, so a search hit opens it. Pages without text are left out. `include` and `exclude` match `<collection>/<parent>/<title>`; a slash in a title is written as `-`. Use `dedup: "off"`: wikis hold separate pages with the same text, and with `auto` a small edit can be skipped as near-identical.
+
+**Access.** `acl` is required. It applies to the collections the whole workspace can read. With `aclFromPermissions: true` (default) a private collection gets the groups it is shared with, translated through `aclGroupMap` (key: Outline group name or id). A group without an entry does not count, members added one by one and access granted on a single page are not carried over. A private collection without a mapped group is **not** uploaded: the Outpost logs `outline.collection_skipped_no_acl`, and copies synced earlier are removed even with `mirrorDelete` off. With `aclFromPermissions: false` no private collection is synced. Permission changes take effect with the next sync.
+
+**Files.** With `attachments: true` (default) files linked from a page that Extract can read are synced as documents of their own, with the access list of the page and a link to it. Other files stay a link.
+
+**Images.** With `embedImages: true` the images of a page are sent inside the Markdown file (PNG, JPEG, GIF, WebP; up to 10 MiB each and 40 MiB per page). Switch it on only when Extract reads embedded images; an older one would index the encoded bytes as text. An image that cannot be loaded stays a link and is logged as `outline.image_not_embedded`. Without the option all images stay links. Changing it sends the pages with images again.
+
+**Deletions.** Every run lists the whole wiki. Pages that were deleted, archived or unpublished follow `mirrorDelete`. When pages keep changing while they are listed, the run ends as incomplete and deletes nothing.
 
 ## Safe deletion
 

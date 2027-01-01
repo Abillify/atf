@@ -302,6 +302,11 @@ export {
   type SharepointSourceOptions,
 } from "./sources/sharepoint.js";
 export {
+  createOutlineSource,
+  type OutlineDeps,
+  type OutlineSourceOptions,
+} from "./sources/outline.js";
+export {
   deriveReference,
   REFERENCE_HASH_LENGTH,
   REFERENCE_SEPARATOR,
@@ -344,11 +349,15 @@ export {
   buildIngestHeaders,
   effectiveAcl,
   effectiveAclDigest,
+  effectiveAttributes,
+  itemAttributesDigest,
   aclDigest,
   rfc3339Utc,
   sourceLabel,
   toJobRequest,
   type EffectiveAcl,
+  type EffectiveAttributes,
+  type UploadOptions,
 } from "./sync/headers.js";
 export { Semaphore, isAborted } from "./sync/concurrency.js";
 export {

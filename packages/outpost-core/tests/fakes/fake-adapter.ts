@@ -20,6 +20,8 @@ export interface HarnessItem {
   marker?: string;
   /** Adapter-supplied per-item access list (passed through to SourceItem). */
   acl?: { allowedUsers: string[]; allowedGroups: string[] };
+  /** Adapter-supplied attributes (passed through to SourceItem). */
+  attributes?: Pick<SourceItem, "title" | "tags" | "metadata" | "version">;
 }
 
 /** Deterministic marker for content: `<size>:<sha8>`. */
@@ -75,6 +77,7 @@ export function fakeAdapter(
           modified: item.modified ?? new Date("2026-01-01T00:00:00Z"),
           marker: item.marker ?? contentMarker(item.content),
           ...(item.acl !== undefined ? { acl: item.acl } : {}),
+          ...item.attributes,
         };
         yield sourceItem;
       }
