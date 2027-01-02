@@ -8,7 +8,8 @@
  * mentions with a `mention://` target, `:::info` notices and lone backslashes
  * for empty lines. None of them mean anything to a reader of a search hit, so
  * links become absolute, mentions become text or a link, and the markers go.
- * Code, fenced or inline, is never touched.
+ * Code, fenced or inline, is never touched, except for invisible control
+ * characters: Extract refuses a whole page over a single one.
  */
 
 /** An uploaded file a page refers to. */
@@ -81,6 +82,16 @@ function mapLinks(
   );
 }
 
+/**
+ * Text without the control characters Extract refuses. They reach a page by
+ * pasting; Word writes a manual line break as a vertical tab, which becomes a
+ * space because a line break would split a heading or a table row.
+ */
+function withoutControls(text: string): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this removes
+  return text.replace(/\x0b/g, " ").replace(/[\x00-\x08\x0e-\x1f]/g, "");
+}
+
 /** Ids of the wiki-hosted images of a page, in order, each once. */
 export function imageIds(text: string, origin: string): string[] {
   const ids = new Set<string>();
@@ -116,7 +127,7 @@ export function toPortableMarkdown(
   origin: string,
   embedded: ReadonlyMap<string, string> = new Map(),
 ): string {
-  const linked = mapLinks(text, ({ image, label, target }) => {
+  const linked = mapLinks(withoutControls(text), ({ image, label, target }) => {
     const mention = MENTION.exec(target);
     if (mention !== null) {
       return mention[1] === "document" ? `[${label}](${origin}/doc/${mention[2]})` : label;

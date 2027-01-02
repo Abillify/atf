@@ -293,6 +293,13 @@ describe("outline markdown", () => {
     );
   });
 
+  it("drops control characters that would make Extract refuse the page", () => {
+    const text = "# Ein\u000bTitel\n\n| a\u000bb | c |\n\u0000x\u0008y\u001fz\n\n```\ncode\u0001\n```\ttab\u000cff\r\n";
+    expect(toPortableMarkdown(text, ORIGIN)).toBe(
+      "# Ein Titel\n\n| a b | c |\nxyz\n\n```\ncode\n```\ttab\u000cff\r\n",
+    );
+  });
+
   it("stays linear on hostile input", () => {
     const started = performance.now();
     toPortableMarkdown(`${"[".repeat(50_000)}\n${"![a](".repeat(20_000)}\n${"`".repeat(50_001)}`, ORIGIN);
