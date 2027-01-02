@@ -34,6 +34,13 @@ releases:
   [UPGRADE.md](docs/UPGRADE.md#upgrading-from-049-to-050-the-gate-tool-type-taigaapi-is-removed). The `http` tool
   named as an alternative in the deprecation notice cannot carry the caller's token and is not one.
 
+### Fixed
+
+- **Outpost: Outline pages with invisible control characters.** A single one, such as the
+  vertical tab that comes along when text is pasted from Word, made Extract refuse the whole
+  page. They are now removed before the upload. Affected pages follow with the next run; pages
+  already synced are not sent again.
+
 ## [0.49.1] - 2027-01-01
 
 ### Compatible with
